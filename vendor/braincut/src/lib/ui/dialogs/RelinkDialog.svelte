@@ -6,6 +6,7 @@
   import { formatBytes } from '#lib/media/opfs.ts';
   import { relinkMedia, relinkMissing, sourceName } from '#lib/media/sources.ts';
   import { addToast } from '#lib/stores/app.ts';
+  import { isPickerCancellation } from '#lib/media/relink-picker.ts';
 
   let { mediaId, onclose }: { mediaId: string; onclose: () => void } = $props();
 
@@ -14,11 +15,8 @@
   const missing = $derived(($project?.media ?? []).filter((m) => m.status === 'missing').length);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let fallbackAvailable = $state(false);
   let input = $state<HTMLInputElement | null>(null);
-
-  function aborted(e: unknown): boolean {
-    return e instanceof DOMException && e.name === 'AbortError';
-  }
 
   async function link(source: File | FileSystemFileHandle) {
     if (!media) return;
@@ -36,12 +34,15 @@
   }
 
   async function pick() {
-    if ('showOpenFilePicker' in window) {
+    fallbackAvailable = false;
+    if (typeof window.showOpenFilePicker === 'function') {
       try {
         const [handle] = await window.showOpenFilePicker({ multiple: false, id: 'braincut-media' });
         if (handle) await link(handle);
       } catch (e) {
-        if (!aborted(e)) error = e instanceof Error ? e.message : 'Could not open the file';
+        if (isPickerCancellation(e)) return;
+        error = 'The browser file picker could not open. Use the standard file picker instead.';
+        fallbackAvailable = true;
       }
       return;
     }
@@ -90,6 +91,9 @@
     <button class="dialog-btn" onclick={onclose}>Cancel</button>
     {#if missing > 1}
       <button class="dialog-btn" onclick={() => { onclose(); void relinkMissing(); }}>Relink all…</button>
+    {/if}
+    {#if fallbackAvailable}
+      <button class="dialog-btn" onclick={() => { error = null; fallbackAvailable = false; input?.click(); }}>Use standard file picker</button>
     {/if}
     <button class="dialog-btn primary" onclick={pick} disabled={!media || busy}>{busy ? 'Reading…' : 'Pick file…'}</button>
   {/snippet}

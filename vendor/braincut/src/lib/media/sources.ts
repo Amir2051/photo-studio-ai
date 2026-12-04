@@ -5,6 +5,7 @@ import type { MediaItem, MediaStatus, Project } from '#lib/project/types.ts';
 import { probeFile, type ProbeResult } from './probe';
 import { readBlob } from './opfs';
 import { addToast } from '#lib/stores/app.ts';
+import { storageWriteErrorMessage } from '#lib/storage/errors.ts';
 
 // the project file only knows a media item by id. where the bytes actually
 // come from lives here: a file handle when the browser gave us one, else
@@ -63,10 +64,10 @@ function keysForMedia(media: MediaItem): string[] {
   return identityKeys(media.fileName ?? media.name, media.fileSize, media.lastModified);
 }
 
-export function registerSource(
+export async function registerSource(
   mediaId: string,
   source: { file?: File | Blob; handle?: FileSystemFileHandle; relativePath?: string | null },
-): void {
+): Promise<boolean> {
   const file = source.file instanceof File ? source.file : null;
   const record: SourceRecord = {
     blob: source.file ?? null,
@@ -85,9 +86,26 @@ export function registerSource(
     lastModified: record.lastModified,
     relativePath: record.relativePath,
   };
-  set(mediaId, stored, store).catch(() => {});
-  for (const key of identityKeys(record.name, record.size, record.lastModified)) {
-    set(key, { mediaId } as IdentityRecord, store).catch(() => {});
+  try {
+    // Do not report an import as finished until its recovery record is durable.
+    await set(mediaId, stored, store);
+    await Promise.all(
+      identityKeys(record.name, record.size, record.lastModified).map((key) =>
+        set(key, { mediaId } as IdentityRecord, store).catch(() => {}),
+      ),
+    );
+    return true;
+  } catch (error) {
+    addToast(
+      storageWriteErrorMessage(
+        error,
+        `save ${record.name || 'the imported media'} for reopening`,
+        'The file is available only for this session. Keep the original file and relink it after reopening, or free browser storage and import again.',
+      ),
+      'warning',
+      12000,
+    );
+    return false;
   }
 }
 
@@ -307,7 +325,7 @@ export async function relinkMedia(
   source: File | FileSystemFileHandle,
 ): Promise<void> {
   const file = source instanceof File ? source : await source.getFile();
-  registerSource(mediaId, source instanceof File ? { file } : { file, handle: source });
+  await registerSource(mediaId, source instanceof File ? { file } : { file, handle: source });
   stopWaiting(mediaId);
   const probe = await probeFile(file, file.name);
   edit('relink media', (draft) => {
@@ -391,7 +409,7 @@ export async function relinkAll(
     used.add(candidate);
     const probe = await probeFile(candidate.file, candidate.file.name).catch(() => null);
     if (!probe) continue;
-    registerSource(media.id, {
+    await registerSource(media.id, {
       file: candidate.file,
       handle: candidate.handle ?? undefined,
       relativePath: candidate.path,

@@ -73,6 +73,15 @@
 
   let main = $state<HTMLElement | null>(null);
   let recents = $state<RecentProject[]>([]);
+  let browserNotice = $state(false);
+
+  function supportsChromiumDesktopWorkflow(): boolean {
+    const ua = navigator.userAgent;
+    const desktop = !/Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const chromium = /(?:Chrome|Chromium|Edg|OPR)\//i.test(ua);
+    return desktop && chromium && typeof VideoEncoder !== 'undefined' &&
+      typeof window.showOpenFilePicker === 'function';
+  }
 
   const commands = buildCommands();
 
@@ -235,6 +244,7 @@
   });
 
   onMount(() => {
+    browserNotice = !supportsChromiumDesktopWorkflow();
     // ask once whether the browser will keep our derived storage (proxies,
     // converted copies); the answer is the browser's to give
     void requestPersistentStorage();
@@ -275,6 +285,16 @@
     onsave={() => void saveProject()}
     onopen={() => void openProjectFile()}
     onexport={() => dialog.set({ kind: 'export' })} />
+
+  {#if browserNotice}
+    <aside class="browser-notice" role="status" aria-live="polite">
+      <strong>Chromium desktop beta</strong>
+      <span>
+        This browser does not expose the full supported file-access workflow. Editing and exports may work,
+        but codec coverage, relinking and large-file recovery are limited. Use desktop Chrome or Edge for best results.
+      </span>
+    </aside>
+  {/if}
 
   {#if $project}
     <main
@@ -513,5 +533,21 @@
       border-left: none;
       border-top: 1px solid var(--border);
     }
+  }
+  .browser-notice {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .browser-notice strong {
+    flex: 0 0 auto;
+    color: var(--text-primary);
   }
 </style>

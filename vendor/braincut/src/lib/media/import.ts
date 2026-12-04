@@ -253,7 +253,7 @@ async function buildItem(entry: Entry, binId: string | null): Promise<MediaItem>
   base.fileName = entry.file.name;
   base.lastModified = entry.file.lastModified;
   if (entry.path) base.relativePath = entry.path;
-  registerSource(mediaId, {
+  await registerSource(mediaId, {
     file: entry.file,
     handle: entry.handle ?? undefined,
     relativePath: entry.path,

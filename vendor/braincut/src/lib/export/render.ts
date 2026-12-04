@@ -17,6 +17,7 @@ import {
 } from '#lib/media/opfs.ts';
 import type { Sequence } from '#lib/project/types.ts';
 import { rebuildAvcDescription } from './avcc';
+import { cleanupFailedExport } from './cleanup';
 import { downloadBlob } from './download';
 import { exportGif } from './gif';
 import { estimateSize, formatFor, mimeTypeFor, type ExportSettings } from './presets';
@@ -274,9 +275,11 @@ export async function exportSequence(
   };
 
   const fail = async (error: unknown) => {
-    if (writable) await writable.abort().catch(() => {});
-    if (scratchKey) await opfsRemove(scratchKey).catch(() => {});
-    await output.cancel().catch(() => {});
+    await cleanupFailedExport(
+      () => output.cancel(),
+      () => (writable ? writable.abort() : Promise.resolve()),
+      () => (scratchKey ? opfsRemove(scratchKey) : Promise.resolve()),
+    );
     throw signal.aborted ? abortError() : error;
   };
 
@@ -294,12 +297,16 @@ export async function exportSequence(
 
   if (target.kind === 'handle') return { bytes: (await target.handle.getFile()).size };
   if (scratchKey) {
-    // the blob url points at the scratch file, so the bytes never come back
-    // through memory on their way to the download
-    const file = await readBlob(scratchKey);
-    if (!file) throw new Error('The export produced no data.');
-    downloadBlob(file, target.fileName);
-    return { bytes: file.size };
+    // The File object keeps the download readable after its OPFS entry is removed.
+    // Always remove scratch output, including a failure after muxing completed.
+    try {
+      const file = await readBlob(scratchKey);
+      if (!file) throw new Error('The export produced no data.');
+      downloadBlob(file, target.fileName);
+      return { bytes: file.size };
+    } finally {
+      await opfsRemove(scratchKey).catch(() => {});
+    }
   }
   const buffer = bufferTarget?.buffer;
   if (!buffer) throw new Error('The export produced no data.');

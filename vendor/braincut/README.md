@@ -152,11 +152,11 @@ Exports have their own limit to work around. A download is built in memory when 
 
 ## Known limitations
 
-- **Codec support is the browser's.** brainCUT decodes with WebCodecs, so what it can open is what your browser can open. H.264, VP8, VP9 and AV1 are broadly fine; AAC, Opus, MP3 and PCM likewise.
+- **Codec support is browser- and platform-specific.** brainCUT uses WebCodecs, so decode and encode availability depends on the browser build and operating system. In the Linux Chromium 156 validation run, H.264 video encoding was available but AAC audio encoding was not; MP4 exports used Opus after the export dialog's codec fallback warning. Verify the selected codecs in the export dialog on each target browser.
 - **HEVC and ProRes need converting.** Files the browser refuses are converted once with ffmpeg.wasm, which takes time and disk, and the converter stops at 2 GB of input.
 - **HDR is tone mapped, not preserved.** PQ and HLG footage is mapped to SDR for both the preview and the export. There is no HDR output.
 - **Files over 64 MB may ask for permission again.** A big file the browser gave a handle for is remembered by that handle alone, and after a browser restart reading it needs one click on Grant access, or a relink if it has moved.
-- **Chromium is the recommended browser.** Chrome, Edge, Arc and Brave get direct file access, streamed exports, the folder picker Relink all uses, and the widest codec list. Firefox and Safari run the editor with a fallback path and fewer codecs, and relink from a multi-file picker rather than a folder.
+- **Chromium desktop is the beta target.** Current desktop Chrome and Edge are intended to provide direct file access, streamed exports, folder relinking and the widest codec list. Firefox and Safari are fallback-only; large-file persistence, codec coverage and relinking are not certified there.
 - **No multicam and no motion tracking.** Both are on the list, neither is here.
 - **No collaborative editing.** There is no server to collaborate through, on purpose.
 - **Very long sequences are memory-bound, not infinite.** Nothing is loaded whole, the waveform peaks cache is now an LRU bounded in memory (64 entries / 64 MB, persisting to IndexedDB), thumbnails and frame caches are bounded, and the timeline lanes cull by range. Real multi-hour measurements are pending the M2.1 long-form protocol — see `M2.1_LONG_FORM_TEST_PROTOCOL.md`.
@@ -202,7 +202,13 @@ Open `http://localhost:5173` in Chrome or Edge.
 
 ## Browser support
 
-Full functionality needs WebCodecs and the File System Access API, both available in Chromium-based browsers (Chrome, Edge, Arc, Brave, Opera). Firefox and Safari can edit and export too, with a smaller set of decodable codecs and without writing exports straight to disk.
+**This editor is a Chromium desktop beta.** The intended full-workflow browsers are current desktop Chrome and Edge, where WebCodecs and the File System Access API provide the broadest codec coverage, native file handles, folder relinking and streamed exports.
+
+The acceptance environment used Chromium 156 on Linux. Google Chrome and Microsoft Edge binaries were not installed there, so their branded stable releases were not independently exercised in that run. Treat Chrome and Edge as the target browsers, not as separately verified builds.
+
+Firefox and Safari are fallback-only and are not certified for the full editing workflow. The app may load and basic editing or browser-download exports may work, but codec coverage is smaller, native file and folder pickers differ or are unavailable, relinking may require selecting files again, and large files imported without a persistent file handle depend on IndexedDB quota. Do not rely on Firefox or Safari for production projects until the complete import, relink, autosave and export suite passes there.
+
+On browsers without the full desktop Chromium workflow, the editor displays a **Chromium desktop beta** notice.
 
 ## Contributing
 

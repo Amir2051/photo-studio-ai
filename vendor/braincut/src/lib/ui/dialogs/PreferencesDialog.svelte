@@ -41,7 +41,7 @@
   // what the browser is holding for the editor, read where it actually lies:
   // the databases the project and media modules write, and the origin private
   // file system the proxies and converted copies go to
-  type GroupKey = 'projects' | 'sources' | 'peaks' | 'proxies' | 'converted';
+  type GroupKey = 'projects' | 'sources' | 'peaks' | 'proxies' | 'converted' | 'exports';
 
   interface Group {
     key: GroupKey;
@@ -56,7 +56,7 @@
   }
 
   let groups = $state<Group[]>([]);
-  let chosen = $state<Record<GroupKey, boolean>>({ projects: false, sources: false, peaks: true, proxies: true, converted: true });
+  let chosen = $state<Record<GroupKey, boolean>>({ projects: false, sources: false, peaks: true, proxies: true, converted: true, exports: true });
   let usage = $state<string | null>(null);
   let scanning = $state(true);
   let clearing = $state(false);
@@ -179,6 +179,7 @@
     const fallback = (folder: string) => stored.filter(([key]) => key.startsWith(`${folder}/`));
     const proxies = [...(await opfsFiles('proxy')), ...fallback('proxy').map(([key, value]) => ({ key, bytes: byteSize(value) }))];
     const converted = [...(await opfsFiles('converted')), ...fallback('converted').map(([key, value]) => ({ key, bytes: byteSize(value) }))];
+    const exports = [...(await opfsFiles('exports')), ...fallback('exports').map(([key, value]) => ({ key, bytes: byteSize(value) }))];
 
     groups = [
       {
@@ -225,6 +226,15 @@
         bytes: converted.reduce((sum, f) => sum + f.bytes, 0),
         permanent: false,
         files: converted.map((f) => f.key)
+      },
+      {
+        key: 'exports',
+        label: 'Export scratch files',
+        hint: 'Temporary output left by large or interrupted exports',
+        count: exports.length,
+        bytes: exports.reduce((sum, f) => sum + f.bytes, 0),
+        permanent: false,
+        files: exports.map((f) => f.key)
       }
     ];
     for (const db of dbs) db.close();

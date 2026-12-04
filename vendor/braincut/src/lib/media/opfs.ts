@@ -1,9 +1,59 @@
 import { createStore, del, get, keys, set } from 'idb-keyval';
+import { addToast } from '#lib/stores/app.ts';
+import { storageWriteErrorMessage } from '#lib/storage/errors.ts';
 
 // proxies and converted copies live in the origin private file system.
 // safari has opfs but no createWritable on the main thread, so there the
 // bytes go into indexeddb under the same key instead
 const fallback = createStore('braincut-files', 'files');
+
+function isQuotaExceeded(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError';
+}
+
+function reportWriteFailure(error: unknown, key: string): void {
+  addToast(
+    storageWriteErrorMessage(
+      error,
+      `write ${key}`,
+      'Free browser storage or choose a smaller media file/export, then retry.',
+    ),
+    'warning',
+    10000,
+  );
+}
+
+function withWriteFeedback(
+  stream: WritableStream<FileSystemWriteChunkType>,
+  key: string,
+): WritableStream<FileSystemWriteChunkType> {
+  const writer = stream.getWriter();
+  let reported = false;
+  const report = (error: unknown) => {
+    if (reported) return;
+    reported = true;
+    reportWriteFailure(error, key);
+  };
+  return new WritableStream<FileSystemWriteChunkType>({
+    async write(chunk) {
+      try {
+        await writer.write(chunk);
+      } catch (error) {
+        report(error);
+        throw error;
+      }
+    },
+    async close() {
+      try {
+        await writer.close();
+      } catch (error) {
+        report(error);
+        throw error;
+      }
+    },
+    abort: (reason) => writer.abort(reason),
+  });
+}
 
 export function proxyKey(mediaId: string): string {
   return `proxy/${mediaId}.mp4`;
@@ -17,7 +67,8 @@ async function root(): Promise<FileSystemDirectoryHandle | null> {
   if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
   try {
     return await navigator.storage.getDirectory();
-  } catch {
+  } catch (error) {
+    if (isQuotaExceeded(error)) throw error;
     return null;
   }
 }
@@ -29,7 +80,8 @@ async function directoryFor(key: string, create: boolean): Promise<{ dir: FileSy
   const name = parts.pop()!;
   try {
     for (const part of parts) dir = await dir.getDirectoryHandle(part, { create });
-  } catch {
+  } catch (error) {
+    if (isQuotaExceeded(error)) throw error;
     return null;
   }
   return { dir, name };
@@ -85,14 +137,20 @@ function memoryStream(key: string): WritableStream<FileSystemWriteChunkType> {
 }
 
 export async function writeStream(key: string): Promise<WritableStream<FileSystemWriteChunkType>> {
-  if (canStream()) {
-    const target = await directoryFor(key, true);
-    if (target) {
-      const handle = await target.dir.getFileHandle(target.name, { create: true });
-      return handle.createWritable({ keepExistingData: false });
+  try {
+    if (canStream()) {
+      const target = await directoryFor(key, true);
+      if (target) {
+        const handle = await target.dir.getFileHandle(target.name, { create: true });
+        const writable = await handle.createWritable({ keepExistingData: false });
+        return withWriteFeedback(writable, key);
+      }
     }
+    return withWriteFeedback(memoryStream(key), key);
+  } catch (error) {
+    reportWriteFailure(error, key);
+    throw error;
   }
-  return memoryStream(key);
 }
 
 export async function writeBlob(key: string, blob: Blob): Promise<void> {

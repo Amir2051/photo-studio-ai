@@ -339,7 +339,7 @@ export function installProjectLifecycle(): () => void {
   // an import, a conversion or an export running is never a reason to hold
   // the tab: only changes that would be gone for good are
   function onBeforeUnload(e: BeforeUnloadEvent) {
-    void flushAutosave();
+    void flushAutosave().catch(() => {});
     if (!unsavedWork()) return;
     e.preventDefault();
     e.returnValue = '';
@@ -349,6 +349,6 @@ export function installProjectLifecycle(): () => void {
   return () => {
     unsubscribe();
     window.removeEventListener('beforeunload', onBeforeUnload);
-    void flushAutosave();
+    void flushAutosave().catch(() => {});
   };
 }

@@ -1,6 +1,8 @@
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
 import type { Id, Project } from './types';
 import { normalizeProject } from './serialize';
+import { addToast } from '#lib/stores/app.ts';
+import { storageWriteErrorMessage } from '#lib/storage/errors.ts';
 
 export interface RecentProject {
   id: Id;
@@ -104,7 +106,19 @@ export function scheduleAutosave(p: Project, delay = 1500): () => void {
     autosaveTimer = null;
     const toSave = pending;
     pending = null;
-    if (toSave) void saveProjectLocal(toSave);
+    if (toSave) {
+      void saveProjectLocal(toSave).catch((error: unknown) => {
+        addToast(
+          storageWriteErrorMessage(
+            error,
+            `autosave ${toSave.name}`,
+            'Your latest edits may not survive closing this tab. Use Save to export a project backup, then free browser storage and retry.',
+          ),
+          'warning',
+          12000,
+        );
+      });
+    }
   }, delay);
   return cancelAutosave;
 }
@@ -119,5 +133,19 @@ export function cancelAutosave(): void {
 export async function flushAutosave(): Promise<void> {
   const toSave = pending;
   cancelAutosave();
-  if (toSave) await saveProjectLocal(toSave);
+  if (!toSave) return;
+  try {
+    await saveProjectLocal(toSave);
+  } catch (error) {
+    addToast(
+      storageWriteErrorMessage(
+        error,
+        `autosave ${toSave.name}`,
+        'Your latest edits may not survive closing this tab. Use Save to export a project backup, free browser storage, and retry.',
+      ),
+      'warning',
+      12000,
+    );
+    throw error;
+  }
 }
