@@ -22,13 +22,13 @@
 - Existing waveform cache is bounded by LRU, 64 entries, and 64 MiB. Eviction is memory-only; IndexedDB waveform data is preserved and can be loaded again.
 - Added read-only cache statistics (entry count, bytes, configured limits).
 - Added a Performance section in Preferences showing waveform cache usage and logical timeline clip count.
-- Added a manual one-shot memory sample: browser JS heap where exposed, DOM node count, and waveform cache snapshot.
+- Added a manual one-shot memory sample: prefers the browser origin-scoped memory API where available, falls back to performance.memory where exposed, and otherwise clearly reports unavailable; also captures DOM node count and waveform cache snapshot.
 - No timers, telemetry, persistence, network calls, or new permissions. The probe is opt-in and local to the current browser tab.
 
 ## Verification on 2026-12-07
 
 - BrainCUT Svelte check: 0 errors, 1 pre-existing unused CSS selector warning in MIAChatPanel.svelte.
-- BrainCUT tests: 539 passed, 1 skipped.
+- BrainCUT tests: 542 passed, 1 skipped.
 - Root application tests: 204 passed.
 - Integrated root production build: passed.
 - Browser test: timeline zoom controls work; empty timeline is clearly reported and export is disabled.

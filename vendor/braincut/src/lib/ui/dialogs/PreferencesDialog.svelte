@@ -11,7 +11,7 @@
   import { transitionDefs } from '#lib/engine/transitions/registry.ts';
   import { remove, estimateQuota, formatBytes } from '#lib/media/opfs.ts';
   import { forgetPeaks, getPeaksCacheStats, peaksVersion } from '#lib/media/waveform.ts';
-  import { collectMemory, type MemoryReport } from '#lib/media/performance.ts';
+  import { collectMemoryAsync, type MemoryReport } from '#lib/media/performance.ts';
   import { deleteProjectLocal } from '#lib/project/persistence.ts';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -62,15 +62,22 @@
   let scanning = $state(true);
   let clearing = $state(false);
   let memoryReport = $state<MemoryReport | null>(null);
+  let samplingMemory = $state(false);
 
-  function samplePerformance() {
-    const p = get(project);
-    const peaks = getPeaksCacheStats();
-    memoryReport = collectMemory({
-      peaks,
-      timelineLogicalClips: p?.sequences.reduce((sum, sequence) => sum + sequence.tracks.reduce((n, track) => n + track.clips.length, 0), 0) ?? 0,
-      dom: { source: 'count', nodes: document.querySelectorAll('*').length }
-    });
+  async function samplePerformance() {
+    if (samplingMemory) return;
+    samplingMemory = true;
+    try {
+      const p = get(project);
+      const peaks = getPeaksCacheStats();
+      memoryReport = await collectMemoryAsync({
+        peaks,
+        timelineLogicalClips: p?.sequences.reduce((sum, sequence) => sum + sequence.tracks.reduce((n, track) => n + track.clips.length, 0), 0) ?? 0,
+        dom: { source: 'count', nodes: document.querySelectorAll('*').length }
+      });
+    } finally {
+      samplingMemory = false;
+    }
   }
 
   const peaksStats = $derived.by(() => { void $peaksVersion; return getPeaksCacheStats(); });
@@ -395,10 +402,10 @@
       <div class="performance-row"><span>Waveform cache</span><strong>{formatBytes(peaksStats.bytes)} / {formatBytes(peaksStats.maxBytes)}</strong></div>
       <div class="performance-row"><span>Cached waveform sets</span><strong>{peaksStats.entries} / {peaksStats.maxEntries}</strong></div>
       <div class="performance-row"><span>Timeline clips</span><strong>{timelineClipCount}</strong></div>
-      <button class="dialog-btn" onclick={samplePerformance}>Sample memory &amp; editor usage</button>
+      <button class="dialog-btn" onclick={samplePerformance} disabled={samplingMemory}>{samplingMemory ? 'Sampling…' : 'Sample memory &amp; editor usage'}</button>
       {#if memoryReport}
         <div class="memory-report">
-          <div class="performance-row"><span>Browser JS heap</span><strong>{memoryReport.heap.usedBytes === null ? 'Not exposed by this browser' : formatBytes(memoryReport.heap.usedBytes)}</strong></div>
+          <div class="performance-row"><span>Browser memory ({memoryReport.heap.source === 'measure' ? 'origin-scoped' : memoryReport.heap.source === 'performance-memory' ? 'JS heap' : 'unavailable'})</span><strong>{memoryReport.heap.usedBytes === null ? 'Not exposed by this browser' : formatBytes(memoryReport.heap.usedBytes)}</strong></div>
           <div class="performance-row"><span>DOM nodes</span><strong>{memoryReport.dom.nodes === null ? 'Unavailable' : memoryReport.dom.nodes.toLocaleString()}</strong></div>
           <div class="performance-row"><span>Waveform cache at sample</span><strong>{formatBytes(memoryReport.peaks.bytes)} ({memoryReport.peaks.entries} sets)</strong></div>
           <p class="help">One local snapshot only. No background sampling, persistence, telemetry or network transfer. Browser heap figures are shown only when the browser exposes them.</p>
