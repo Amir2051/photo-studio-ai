@@ -103,8 +103,14 @@ function keyframes(raw: unknown): Record<string, Keyframe[]> {
       const easing = (easings as readonly string[]).includes(String(item.easing)) ? (item.easing as Keyframe['easing']) : 'linear';
       frames.push({ time, value, easing });
     }
-    frames.sort((a, b) => a.time - b.time);
-    if (frames.length) out[k] = frames;
+    // A keyframe lane is keyed by its timeline time in the UI. Older or
+    // externally edited project files can contain multiple frames at the
+    // same time, which makes Svelte's keyed each block fail at runtime.
+    // Keep the last valid frame at each timestamp, then restore time order.
+    const uniqueFrames = new Map<number, Keyframe>();
+    for (const frame of frames) uniqueFrames.set(frame.time, frame);
+    const normalized = [...uniqueFrames.values()].sort((a, b) => a.time - b.time);
+    if (normalized.length) out[k] = normalized;
   }
   return out;
 }
