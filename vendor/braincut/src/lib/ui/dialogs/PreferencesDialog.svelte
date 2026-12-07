@@ -10,7 +10,8 @@
   import { edit, project } from '#lib/project/store.ts';
   import { transitionDefs } from '#lib/engine/transitions/registry.ts';
   import { remove, estimateQuota, formatBytes } from '#lib/media/opfs.ts';
-  import { forgetPeaks } from '#lib/media/waveform.ts';
+  import { forgetPeaks, getPeaksCacheStats, peaksVersion } from '#lib/media/waveform.ts';
+  import { collectMemory, type MemoryReport } from '#lib/media/performance.ts';
   import { deleteProjectLocal } from '#lib/project/persistence.ts';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -60,7 +61,20 @@
   let usage = $state<string | null>(null);
   let scanning = $state(true);
   let clearing = $state(false);
+  let memoryReport = $state<MemoryReport | null>(null);
 
+  function samplePerformance() {
+    const p = get(project);
+    const peaks = getPeaksCacheStats();
+    memoryReport = collectMemory({
+      peaks,
+      timelineLogicalClips: p?.sequences.reduce((sum, sequence) => sum + sequence.tracks.reduce((n, track) => n + track.clips.length, 0), 0) ?? 0,
+      dom: { source: 'count', nodes: document.querySelectorAll('*').length }
+    });
+  }
+
+  const peaksStats = $derived.by(() => { void $peaksVersion; return getPeaksCacheStats(); });
+  const timelineClipCount = $derived($project?.sequences.reduce((sum, sequence) => sum + sequence.tracks.reduce((n, track) => n + track.clips.length, 0), 0) ?? 0);
   const picked = $derived(groups.filter((g) => chosen[g.key] && g.count > 0));
   const total = $derived(groups.reduce((sum, g) => sum + g.bytes, 0));
 
@@ -376,6 +390,23 @@
     </Field>
     <p class="help">The port braincut-mcp listens on, 7331 unless it was started with another one.</p>
 
+    <h3 class="section">Performance</h3>
+    <div class="storage performance" aria-live="polite">
+      <div class="performance-row"><span>Waveform cache</span><strong>{formatBytes(peaksStats.bytes)} / {formatBytes(peaksStats.maxBytes)}</strong></div>
+      <div class="performance-row"><span>Cached waveform sets</span><strong>{peaksStats.entries} / {peaksStats.maxEntries}</strong></div>
+      <div class="performance-row"><span>Timeline clips</span><strong>{timelineClipCount}</strong></div>
+      <button class="dialog-btn" onclick={samplePerformance}>Sample memory &amp; editor usage</button>
+      {#if memoryReport}
+        <div class="memory-report">
+          <div class="performance-row"><span>Browser JS heap</span><strong>{memoryReport.heap.usedBytes === null ? 'Not exposed by this browser' : formatBytes(memoryReport.heap.usedBytes)}</strong></div>
+          <div class="performance-row"><span>DOM nodes</span><strong>{memoryReport.dom.nodes === null ? 'Unavailable' : memoryReport.dom.nodes.toLocaleString()}</strong></div>
+          <div class="performance-row"><span>Waveform cache at sample</span><strong>{formatBytes(memoryReport.peaks.bytes)} ({memoryReport.peaks.entries} sets)</strong></div>
+          <p class="help">One local snapshot only. No background sampling, persistence, telemetry or network transfer. Browser heap figures are shown only when the browser exposes them.</p>
+        </div>
+      {/if}
+    </div>
+    <p class="help">The waveform cache is memory-bounded and can rebuild from locally stored peaks. Sampling is manual and local to this browser tab.</p>
+
     <h3 class="section">Storage</h3>
     <div class="storage">
       {#if scanning && !groups.length}
@@ -475,6 +506,33 @@
   .text::placeholder {
     color: var(--text-muted);
   }
+
+  .performance-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .performance-row strong {
+    color: var(--text-primary);
+    font-family: var(--font-editor);
+    font-weight: 500;
+    text-align: right;
+  }
+
+  .memory-report {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+  }
+
+  .memory-report .help { padding: 3px 0 0; }
 
   .row {
     display: flex;

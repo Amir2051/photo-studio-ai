@@ -86,6 +86,11 @@ export function getPeaks(mediaId: string): Float32Array | null {
   return cache.get(mediaId) ?? null;
 }
 
+/** A read-only snapshot of in-memory waveform cache usage for local diagnostics. */
+export function getPeaksCacheStats(): { entries: number; bytes: number; maxEntries: number; maxBytes: number } {
+  return { entries: cache.size, bytes: cache.bytes, maxEntries: DEFAULT_MAX_PEAKS_ENTRIES, maxBytes: DEFAULT_MAX_PEAKS_BYTES };
+}
+
 interface Pending {
   resolve: (peaks: Float32Array) => void;
   reject: (e: Error) => void;

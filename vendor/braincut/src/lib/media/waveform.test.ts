@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_MAX_PEAKS_ENTRIES, PeaksCache } from './waveform';
+import { DEFAULT_MAX_PEAKS_ENTRIES, PeaksCache, getPeaksCacheStats } from './waveform';
 
 function peaks(level = 0.5, buckets = 10): Float32Array {
   const out = new Float32Array(buckets * 2);
@@ -11,6 +11,16 @@ function peaks(level = 0.5, buckets = 10): Float32Array {
 }
 
 describe('peaks cache', () => {
+  it('exposes read-only usage and configured limits for local diagnostics', () => {
+    const stats = getPeaksCacheStats();
+    expect(stats.entries).toBeGreaterThanOrEqual(0);
+    expect(stats.bytes).toBeGreaterThanOrEqual(0);
+    expect(stats.maxEntries).toBe(DEFAULT_MAX_PEAKS_ENTRIES);
+    expect(stats.maxBytes).toBeGreaterThan(0);
+    expect(stats.entries).toBeLessThanOrEqual(stats.maxEntries);
+    expect(stats.bytes).toBeLessThanOrEqual(stats.maxBytes);
+  });
+
   it('starts empty and reports misses', () => {
     const cache = new PeaksCache();
     expect(cache.size).toBe(0);
