@@ -7,3 +7,6 @@ build/
 *.local
 *.log
 *.tgz
+
+# Downloaded Whisper model assets are generated locally and are not committed.
+/static/models/onnx-community/whisper-tiny/

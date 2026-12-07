@@ -62,7 +62,7 @@ export type LeftPanelTab =
   | 'analysis'
   | 'multicam'
   | 'production';
-export type BottomPanelTab = 'project' | 'effects' | 'markers' | 'history' | 'text' | 'ai-review' | 'mia' | 'visual-intelligence';
+export type BottomPanelTab = 'project' | 'effects' | 'markers' | 'history' | 'text' | 'ai-review' | 'mia' | 'visual-intelligence' | 'autoclip';
 export const leftPanelTab = writable<LeftPanelTab>('capture');
 export const bottomPanelTab = writable<BottomPanelTab>('project');
 
