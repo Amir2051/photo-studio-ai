@@ -5,6 +5,8 @@
   import PreferencesDialog from './dialogs/PreferencesDialog.svelte';
   import ShortcutsDialog from './dialogs/ShortcutsDialog.svelte';
   import AboutDialog from './dialogs/AboutDialog.svelte';
+  import GettingStartedDialog from './dialogs/GettingStartedDialog.svelte';
+  import ReleaseNotesDialog from './dialogs/ReleaseNotesDialog.svelte';
   import RelinkDialog from './dialogs/RelinkDialog.svelte';
   import SpeedDialog from './dialogs/SpeedDialog.svelte';
   import RenameDialog from './dialogs/RenameDialog.svelte';
@@ -33,6 +35,10 @@
       <ShortcutsDialog onclose={close} />
     {:else if $dialog.kind === 'about'}
       <AboutDialog onclose={close} />
+    {:else if $dialog.kind === 'getting-started'}
+      <GettingStartedDialog onclose={close} />
+    {:else if $dialog.kind === 'release-notes'}
+      <ReleaseNotesDialog onclose={close} />
     {:else if $dialog.kind === 'relink'}
       <RelinkDialog mediaId={$dialog.mediaId} onclose={close} />
     {:else if $dialog.kind === 'speed'}

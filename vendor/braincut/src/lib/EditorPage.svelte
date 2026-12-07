@@ -246,6 +246,23 @@
     const removeShortcuts = installShortcuts();
     const removeLifecycle = installProjectLifecycle();
     const removeBridge = installClaudeBridge();
+    // Show the first-project tour once per browser profile. The tour is optional
+    // and can always be reopened from the top bar; project data is never changed.
+    let onboardingPrompted = false;
+    let onboardingTimer: number | undefined;
+    const unsubscribeOnboarding = project.subscribe((current) => {
+      if (!current || onboardingPrompted) return;
+      onboardingPrompted = true;
+      try {
+        if (localStorage.getItem('minu-studio-onboarding-v1-complete') !== 'true') {
+          // NewProjectDialog closes itself after loadProject; defer opening the
+          // tour until that close has completed so the tour is not swallowed.
+          onboardingTimer = window.setTimeout(() => {
+            if (get(project)) dialog.set({ kind: 'getting-started' });
+          }, 0);
+        }
+      } catch {}
+    });
     const unsubscribeWorkspace = workspace.subscribe((ws) => {
       const tabs = workspaceTabs[ws];
       if (!tabs) return;
@@ -258,6 +275,8 @@
     return () => {
       window.removeEventListener('braincut:export-frame', onExportFrame);
       unsubscribeWorkspace();
+      unsubscribeOnboarding();
+      if (onboardingTimer !== undefined) window.clearTimeout(onboardingTimer);
       removeBridge();
       removeLifecycle();
       removeShortcuts();
