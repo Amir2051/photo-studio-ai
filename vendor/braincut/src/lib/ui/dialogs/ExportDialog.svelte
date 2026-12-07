@@ -27,6 +27,7 @@
     type QualityLevel
   } from '#lib/export/presets.ts';
   import { exportSequence, type ExportTarget } from '#lib/export/render.ts';
+  import { missingMediaForRange } from '#lib/export/render-preflight.ts';
   import { exportRange } from '#lib/export/scene.ts';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -50,7 +51,16 @@
   const range = $derived(seq && settings ? exportRange(seq, settings.range) : null);
   const duration = $derived(range ? range.end - range.start : 0);
   const estimated = $derived(settings && seq ? estimateSize(settings, duration, seq.sampleRate) : 0);
+  const missingMedia = $derived(
+    seq && range
+      ? missingMediaForRange(seq, range.start, range.end, (id) => $mediaById.get(id))
+      : []
+  );
   const isGif = $derived(settings?.container === 'gif');
+  const exportDisabled = $derived(
+    !settings || duration <= 0 || job !== null || missingMedia.length > 0 ||
+      (!isGif && !settings.includeVideo && !settings.includeAudio)
+  );
   const isWav = $derived(settings?.container === 'wav');
 
   const containerOptions: { value: Container; label: string }[] = [
@@ -337,6 +347,25 @@
       </div>
 
       <div class="fields">
+        <div class="preflight" class:warning={duration > 0 && missingMedia.length > 0} role={missingMedia.length > 0 ? 'alert' : 'status'} aria-live="polite">
+          {#if duration <= 0}
+            <Icon name="info" size={14} />
+            <div><strong>Timeline is empty</strong><span>Add a clip or title to the sequence before exporting.</span></div>
+          {:else if missingMedia.length > 0}
+            <Icon name="warning" size={14} />
+            <div>
+              <strong>Relink missing media before exporting</strong>
+              <span>{missingMedia.length} source {missingMedia.length === 1 ? 'file is' : 'files are'} unavailable in the selected range.</span>
+              <ul>{#each missingMedia as name (name)}<li>{name}</li>{/each}</ul>
+            </div>
+          {:else if !isGif && !settings.includeVideo && !settings.includeAudio}
+            <Icon name="info" size={14} />
+            <div><strong>Choose an output stream</strong><span>Enable video or audio to create an export.</span></div>
+          {:else}
+            <Icon name="check" size={14} />
+            <div><strong>Ready to export</strong><span>All source files in the selected range are available.</span></div>
+          {/if}
+        </div>
         <Field label="Format">
           <SelectField value={settings.container} options={containerOptions} label="Format" onchange={(v) => patch((s) => (s.container = v as Container))} />
         </Field>
@@ -490,7 +519,7 @@
       <button class="dialog-btn" onclick={() => controller?.abort()}>Cancel</button>
     {:else}
       <button class="dialog-btn" onclick={close}>Close</button>
-      <button class="dialog-btn accent" disabled={!settings || duration <= 0 || job !== null} onclick={run}>Export</button>
+      <button class="dialog-btn accent" disabled={exportDisabled} onclick={run}>Export</button>
     {/if}
   {/snippet}
 </Dialog>
@@ -593,6 +622,27 @@
   .name:focus {
     border-color: var(--accent);
   }
+
+  .preflight {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 9px;
+    margin-bottom: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  .preflight :global(svg) { flex-shrink: 0; color: var(--success); margin-top: 1px; }
+  .preflight strong { display: block; color: var(--text-primary); font-weight: 600; margin-bottom: 2px; }
+  .preflight span { display: block; color: var(--text-muted); }
+  .preflight.warning { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+  .preflight.warning :global(svg) { color: var(--warning); }
+  .preflight ul { margin: 5px 0 0; padding-left: 16px; color: var(--text-secondary); }
+  .preflight li { margin: 2px 0; overflow-wrap: anywhere; }
 
   .summary {
     display: flex;
