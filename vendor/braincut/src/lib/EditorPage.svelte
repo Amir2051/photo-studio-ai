@@ -32,6 +32,7 @@
   import AIReviewPanel from '#lib/ui/AIReviewPanel.svelte';
   import MIAChatPanel from '#lib/ui/MIAChatPanel.svelte';
   import VisualFrameReview from '#lib/ui/VisualFrameReview.svelte';
+  import AutoClipPanel from '#lib/ui/AutoClipPanel.svelte';
   import Timeline from '#lib/ui/timeline/Timeline.svelte';
 
   import { importFiles } from '#lib/media/import.ts';
@@ -104,6 +105,7 @@
     { id: 'history', label: 'History' },
     { id: 'mia', label: 'MIA' },
     { id: 'visual-intelligence', label: 'Visual Intelligence' },
+    { id: 'autoclip', label: 'AutoClip' },
     { id: 'ai-review', label: 'AI Review', badge: $pendingProposalCount }
   ]);
 
@@ -347,6 +349,8 @@
                 pendingVisualAnalysis.set(result);
                 bottomPanelTab.set('mia');
               }} />
+          {:else if $bottomPanelTab === 'autoclip'}
+            <AutoClipPanel />
           {:else if $bottomPanelTab === 'mia'}
             <MIAChatPanel />
           {:else}

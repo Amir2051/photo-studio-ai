@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "node scripts/patch-browser-whisper-model-origin.mjs",
+    "models:prepare": "python3 scripts/fetch-whisper-model.py"
   },
   "engines": {
     "node": ">=22.17"
@@ -30,6 +32,7 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "bezier-easing": "^3.0.1",
+    "browser-whisper": "2.0.0",
     "gifenc": "^1.0.3",
     "gl-transitions": "^1.71.0",
     "idb-keyval": "^6.3.0",
