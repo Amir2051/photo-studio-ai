@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectMemory, memoryDeltas } from './performance';
+import { collectMemory, collectMemoryAsync, memoryDeltas } from './performance';
 
 describe('collectMemory', () => {
   it('reports an unmeasured heap when the browser exposes nothing', () => {
@@ -22,6 +22,22 @@ describe('collectMemory', () => {
     expect(report.frames).toEqual({ readers: 2, cursors: 1, images: 0, imageBytes: 0, frames: 4 });
     expect(report.timeline).toEqual({ logicalClips: 25 });
     expect(report.dom).toEqual({ source: 'count', nodes: 42 });
+  });
+
+  it('prefers the origin-scoped browser measurement when available', async () => {
+    const report = await collectMemoryAsync({
+      now: () => 20,
+      measureMemory: async () => 12_345,
+      peaks: { entries: 2, bytes: 256 },
+    });
+    expect(report.collectedAt).toBe(20);
+    expect(report.heap).toEqual({ source: 'measure', usedBytes: 12_345, totalBytes: null, limitBytes: null });
+    expect(report.peaks).toEqual({ entries: 2, bytes: 256 });
+  });
+
+  it('falls back honestly when the origin-scoped measurement is unavailable', async () => {
+    const report = await collectMemoryAsync({ measureMemory: async () => { throw new Error('blocked'); } });
+    expect(['performance-memory', 'none']).toContain(report.heap.source);
   });
 
   it('computes deltas only between two collected samples', () => {

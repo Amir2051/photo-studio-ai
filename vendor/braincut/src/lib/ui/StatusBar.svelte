@@ -85,9 +85,14 @@
         snap {$snapEnabled ? 'on' : 'off'}
       </button>
       <span class="sep"></span>
-      <span class="status-item zoom" title="{pxPerSecond} px per second of timeline{zoomPercent === null ? '' : ', 100% fits the sequence'}">
-        {zoomPercent === null ? `${pxPerSecond} px/s` : `${zoomPercent}%`}
-      </span>
+      <div class="zoom-controls" role="group" aria-label="Timeline zoom controls">
+        <button class="zoom-control" aria-label="Zoom out timeline" title="Zoom out (−)" onclick={() => window.dispatchEvent(new Event('braincut:zoom-out'))}>−</button>
+        <button class="zoom-control fit" aria-label="Zoom timeline to fit" title="Fit the whole sequence (\\)" onclick={() => window.dispatchEvent(new Event('braincut:zoom-fit'))}>Fit</button>
+        <button class="zoom-control" aria-label="Zoom in timeline" title="Zoom in (+)" onclick={() => window.dispatchEvent(new Event('braincut:zoom-in'))}>+</button>
+        <span class="status-item zoom" title="{pxPerSecond} px per second of timeline{zoomPercent === null ? '' : ', 100% fits the sequence'}">
+          {zoomPercent === null ? `${pxPerSecond} px/s` : `${zoomPercent}%`}
+        </span>
+      </div>
       <span class="sep"></span>
     {/if}
     {#if $activeProposalPreview}
@@ -155,6 +160,38 @@
 
   .timecode {
     color: var(--text-secondary);
+  }
+
+  .zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .zoom-control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 3px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-secondary);
+    background: var(--bg-elevated);
+    font: 11px var(--font-editor);
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .zoom-control.fit {
+    min-width: 25px;
+    font-size: 9px;
+  }
+
+  .zoom-control:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
   }
 
   .sep {

@@ -17,6 +17,7 @@ import {
 } from '#lib/media/opfs.ts';
 import type { Sequence } from '#lib/project/types.ts';
 import { rebuildAvcDescription } from './avcc';
+import { missingMediaForRange } from './render-preflight';
 import { downloadBlob } from './download';
 import { exportGif } from './gif';
 import { estimateSize, formatFor, mimeTypeFor, type ExportSettings } from './presets';
@@ -78,27 +79,8 @@ function backpressured(
   );
 }
 
-// a clip whose file has gone missing would come out as black picture and
-// silence without a word, so the export stops and names the files instead
-function missingFiles(
-  sequence: Sequence,
-  start: number,
-  end: number,
-  getMedia: GetMedia,
-): string[] {
-  const names = new Set<string>();
-  for (const track of sequence.tracks) {
-    if (track.hidden || track.muted) continue;
-    for (const clip of track.clips) {
-      if (!clip.enabled || !clip.mediaId) continue;
-      if (clip.start >= end || clip.start + clip.duration <= start) continue;
-      const media = getMedia(clip.mediaId);
-      if (!media) names.add(clip.name);
-      else if (media.status === 'missing') names.add(media.name);
-    }
-  }
-  return [...names];
-}
+// Keep the render-time guard and the Export dialog's readiness check on the
+// same pure helper so the UI never promises an export the engine will reject.
 
 async function writeBlob(blob: Blob, target: ExportTarget): Promise<number> {
   if (target.kind === 'download') {
@@ -132,7 +114,7 @@ export async function exportSequence(
   const duration = end - start;
   if (duration <= 0) throw new Error("There's nothing to export, the sequence is empty.");
 
-  const missing = missingFiles(sequence, start, end, getMedia);
+  const missing = missingMediaForRange(sequence, start, end, getMedia);
   if (missing.length) {
     const list =
       missing.slice(0, 3).join(', ') +
