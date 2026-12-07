@@ -83,7 +83,7 @@
 
   async function prepareWhisperModel() {
     if (!window.crossOriginIsolated) {
-      message = 'Local Whisper needs cross-origin isolation. Use the isolated AutoClip test preview; production headers have not been changed.';
+      message = 'Local Whisper needs cross-origin isolation. Reload Minu Studio from its secure Studio URL, then try again.';
       return;
     }
     preparingModel = true;
@@ -133,7 +133,7 @@
       return;
     }
     if (!window.crossOriginIsolated) {
-      message = 'Local Whisper needs cross-origin isolation. Use the isolated AutoClip test preview; the production site has not been changed.';
+      message = 'Local Whisper needs cross-origin isolation. Reload Minu Studio from its secure Studio URL, then try again.';
       return;
     }
     const source = selectedMedia;

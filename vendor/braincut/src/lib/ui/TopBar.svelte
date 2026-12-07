@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
+  import { version } from '#lib/version.ts';
   import Logo from './Logo.svelte';
   import Icon from './Icon.svelte';
   import { project, dirty, history, undo, redo } from '#lib/project/store.ts';
@@ -23,6 +25,24 @@
     { id: 'effects', label: 'Effects' },
     { id: 'audio', label: 'Audio' }
   ];
+
+  let releaseUnseen = $state(false);
+
+  onMount(() => {
+    try {
+      releaseUnseen = localStorage.getItem('minu-studio-release-seen') !== version;
+    } catch {}
+  });
+
+  function openGettingStarted() {
+    dialog.set({ kind: 'getting-started' });
+  }
+
+  function openReleaseNotes() {
+    releaseUnseen = false;
+    try { localStorage.setItem('minu-studio-release-seen', version); } catch {}
+    dialog.set({ kind: 'release-notes' });
+  }
 
   function renameProject() {
     const current = $project;
@@ -99,6 +119,15 @@
       aria-label="Command palette"
     ><span class="cmd-glyph">⌘</span></button>
 
+    <button class="action-btn help-action" onclick={openGettingStarted} title="Open the getting-started guide">
+      <Icon name="info" size={14} />
+      <span>Guide</span>
+    </button>
+    <button class="action-btn help-action" onclick={openReleaseNotes} title="Release notes and product feedback">
+      <Icon name="palette" size={14} />
+      <span>What’s new</span>
+      {#if releaseUnseen}<span class="new-dot" aria-label="New release notes"></span>{/if}
+    </button>
     <button
       class="action-btn icon-only"
       onclick={() => dialog.set({ kind: 'preferences' })}
@@ -228,6 +257,16 @@
     background: var(--accent-dim);
     color: var(--accent);
     box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .help-action { position: relative; }
+
+  .new-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--bg-surface);
   }
 
   .topbar-actions {

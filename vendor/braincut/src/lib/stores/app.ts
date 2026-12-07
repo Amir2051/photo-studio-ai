@@ -74,6 +74,8 @@ export type Dialog =
   | { kind: 'preferences' }
   | { kind: 'shortcuts' }
   | { kind: 'about' }
+  | { kind: 'getting-started' }
+  | { kind: 'release-notes' }
   | { kind: 'relink'; mediaId: string }
   | { kind: 'speed'; clipIds: string[] }
   | { kind: 'title'; clipId: string }
