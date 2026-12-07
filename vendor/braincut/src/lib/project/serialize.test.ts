@@ -145,6 +145,27 @@ describe('serialize', () => {
     expect(effect.keyframes.amount).toEqual([{ time: 0, value: 'x', easing: 'linear' }, { time: 1, value: 3, easing: 'linear' }]);
   });
 
+  it('deduplicates keyframes at the same timeline time when opening a project', () => {
+    const p = parseProject(JSON.stringify({
+      sequences: [{
+        name: 's', width: 1920, height: 1080, fps: 25,
+        tracks: [{ kind: 'video', clips: [{
+          kind: 'color', start: 0, duration: 3, color: '#000000',
+          effects: [{ type: 'opacity', keyframes: { opacity: [
+            { time: 1, value: 20, easing: 'linear' },
+            { time: 0, value: 0, easing: 'linear' },
+            { time: 1, value: 80, easing: 'ease-out' },
+          ] } }]
+        }] }]
+      }]
+    }));
+    const frames = p.sequences[0].tracks[0].clips[0].effects.find((e) => e.keyframes.opacity)?.keyframes.opacity;
+    expect(frames).toEqual([
+      { time: 0, value: 0, easing: 'linear' },
+      { time: 1, value: 80, easing: 'ease-out' },
+    ]);
+  });
+
   it('carries the identity of the file a media item came from', () => {
     const raw = {
       sequences: [{ name: 's', width: 1920, height: 1080, fps: 25, tracks: [] }],
