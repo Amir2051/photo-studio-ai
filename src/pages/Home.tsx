@@ -2821,6 +2821,7 @@ export default function Home(): React.JSX.Element {
               />
               <AdjustmentPanel
                 hasImage={hasImage}
+                sourceImage={imageRef.current}
                 adjustments={adjustments}
                 manualAdjustments={manualAdjustments}
                 reset={reset}

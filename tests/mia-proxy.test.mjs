@@ -83,6 +83,32 @@ describe('Mini Studio MIA OpenRouter gateway', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('logs a sanitized correlation record when the gateway throws unexpectedly', async () => {
+    const gateway = { run: vi.fn(async () => { throw new Error('sensitive provider response must not be logged'); }) };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await start({ gateway });
+    const response = await fetch(baseUrl + '/api/mia/chat', {
+      method: 'POST',
+      headers: { origin, authorization: 'Bearer valid-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'Help edit this', system: 'Project metadata only' }),
+    });
+    const body = await response.json();
+    expect(response.status).toBe(502);
+    expect(body).toMatchObject({ code: 'gateway_internal_error' });
+    expect(body.error).not.toContain('sensitive provider response');
+    expect(log).toHaveBeenCalledOnce();
+    const record = JSON.parse(log.mock.calls[0][0]);
+    expect(record).toMatchObject({
+      event: 'mia_gateway_unhandled_error',
+      requestId: body.requestId,
+      route: '/api/mia/chat',
+      errorName: 'Error',
+      errorCode: 'unclassified',
+    });
+    expect(JSON.stringify(record)).not.toContain('sensitive provider response');
+    log.mockRestore();
+  });
+
   it('reports the configured provider and model while keeping live execution disabled', async () => {
     await start();
     const response = await fetch(baseUrl + '/api/mia/vision/status', {

@@ -1,6 +1,12 @@
 import React from 'react';
 import { RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2 } from 'lucide-react';
 import type { ManualAdjustmentSettings } from '../lib/manualEditing';
+import {
+  analyzeImageHistogram,
+  recommendColorAdjustments,
+  suggestSubjectCrop,
+  type ColorSuggestion,
+} from '../lib/compositionSuggestions';
 
 type Adjustments = { brightness: number; contrast: number; saturation: number; warmth: number };
 
@@ -44,6 +50,7 @@ const computeCurvePreviewValue = (
 
 export interface AdjustmentPanelProps {
   hasImage: boolean;
+  sourceImage: HTMLImageElement | null;
   adjustments: Adjustments;
   manualAdjustments: ManualAdjustmentSettings;
   reset: () => void;
@@ -65,6 +72,7 @@ export interface AdjustmentPanelProps {
 export default function AdjustmentPanel(props: AdjustmentPanelProps): React.JSX.Element {
   const {
     hasImage,
+    sourceImage,
     adjustments,
     manualAdjustments,
     reset,
@@ -85,6 +93,60 @@ export default function AdjustmentPanel(props: AdjustmentPanelProps): React.JSX.
   const curvePreviewPrefix = computeCurvePreviewPrefix(selectedCurveChannel);
   const curvePreviewValue = (part: string) =>
     computeCurvePreviewValue(curvePreviewPrefix, manualAdjustments, part);
+  const [colorSuggestions, setColorSuggestions] = React.useState<ColorSuggestion[]>([]);
+  const [compositionBusy, setCompositionBusy] = React.useState(false);
+  const [compositionMessage, setCompositionMessage] = React.useState('');
+
+  const analyzeColorLocally = () => {
+    if (!sourceImage) return;
+    try {
+      const stats = analyzeImageHistogram(sourceImage);
+      const suggestions = recommendColorAdjustments(stats);
+      setColorSuggestions(suggestions);
+      setCompositionMessage(
+        suggestions.length
+          ? `Analyzed ${sourceImage.naturalWidth} × ${sourceImage.naturalHeight} pixels locally. Review each suggestion before applying.`
+          : 'The sampled histogram looks balanced. No automatic adjustment is recommended.',
+      );
+    } catch (error) {
+      setCompositionMessage(error instanceof Error ? error.message : 'Local histogram analysis failed.');
+      setColorSuggestions([]);
+    }
+  };
+
+  const suggestCropLocally = async () => {
+    if (!sourceImage || compositionBusy) return;
+    setCompositionBusy(true);
+    setCompositionMessage('Finding the subject on this device…');
+    try {
+      const suggestion = await suggestSubjectCrop(sourceImage);
+      if (!suggestion) {
+        setCompositionMessage('No clear person or face was detected. Your current crop was left unchanged.');
+        return;
+      }
+      setCropDraft(suggestion.crop);
+      setCompositionMessage(
+        `Subject framing suggested with ${suggestion.method === 'person-segmentation' ? 'person segmentation' : 'face landmarks'} (${suggestion.subjectCount} subject${suggestion.subjectCount === 1 ? '' : 's'}). Review the crop, then choose Apply crop.`,
+      );
+    } catch (error) {
+      setCompositionMessage(error instanceof Error ? error.message : 'Subject framing could not be calculated.');
+    } finally {
+      setCompositionBusy(false);
+    }
+  };
+
+  const applyColorSuggestion = (suggestion: ColorSuggestion) => {
+    const limits: Record<string, [number, number]> = {
+      exposure: [-200, 200], shadows: [-100, 100], highlights: [-100, 100],
+      whites: [-100, 100], contrast: [-100, 100], vibrance: [-100, 100], saturation: [-100, 100],
+    };
+    for (const [key, delta] of Object.entries(suggestion.changes)) {
+      const setting = key as keyof ManualAdjustmentSettings;
+      const [min, max] = limits[key] ?? [-100, 100];
+      updateManualAdjustment(setting, Math.max(min, Math.min(max, manualAdjustments[setting] + (delta ?? 0))));
+    }
+    setColorSuggestions((current) => current.filter((item) => item.id !== suggestion.id));
+  };
 
   return (
     <>
@@ -367,6 +429,37 @@ export default function AdjustmentPanel(props: AdjustmentPanelProps): React.JSX.
         <p className="tool-note">
           Professional controls render from the untouched original. Exposure, tonal range,
           tint, vibrance, hue, grain and vignette are processed locally.
+        </p>
+      </section>
+      <section className="tool-panel" id="composition-assist" data-panel="adjust">
+        <div className="section-title">
+          <div>
+            <p className="eyebrow">LOCAL-ONLY ASSIST</p>
+            <h2>Composition suggestions</h2>
+          </div>
+          <span className="offline-tag">ON DEVICE</span>
+        </div>
+        <div className="retouch-actions">
+          <button className="button button-quiet" disabled={!hasImage || !sourceImage} onClick={analyzeColorLocally}>
+            Analyze color
+          </button>
+          <button className="button button-quiet" disabled={!hasImage || !sourceImage || compositionBusy} onClick={() => void suggestCropLocally()}>
+            {compositionBusy ? 'Finding subject…' : 'Suggest subject crop'}
+          </button>
+        </div>
+        {compositionMessage && <p className="tool-note" role="status">{compositionMessage}</p>}
+        {colorSuggestions.map((suggestion) => (
+          <div className="manual-control-groups" key={suggestion.id}>
+            <h3>{suggestion.title}</h3>
+            <p className="tool-note">{suggestion.reason}</p>
+            <button className="button button-primary" disabled={!hasImage} onClick={() => applyColorSuggestion(suggestion)}>
+              Apply suggestion
+            </button>
+          </div>
+        ))}
+        <p className="tool-note">
+          Histogram analysis, person segmentation and face landmarks run locally. Suggestions are optional,
+          do not alter the source file, and are added to your existing non-destructive edit history.
         </p>
       </section>
       <section className="tool-panel" id="transform-workspace" data-panel="adjust">

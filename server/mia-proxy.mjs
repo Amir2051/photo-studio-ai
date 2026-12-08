@@ -249,8 +249,24 @@ export function createMiaProxyServer({
       }
 
       return json(res, 404, { error: 'Not found.', requestId }, corsHeaders);
-    } catch {
-      return json(res, 502, { error: 'The MIA gateway could not complete the request. No fallback was attempted.', requestId }, corsHeaders);
+    } catch (error) {
+      // Keep provider payloads, prompts, credentials, and stack traces out of logs.
+      // The request ID is the safe correlation key for Render diagnostics.
+      const errorName = error instanceof Error ? error.name : 'UnknownError';
+      const errorCode = typeof error?.code === 'string' ? error.code : 'unclassified';
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'mia_gateway_unhandled_error',
+        requestId,
+        route: req.url,
+        errorName,
+        errorCode,
+      }));
+      return json(res, 502, {
+        error: 'The MIA gateway could not complete the request. No fallback was attempted.',
+        code: 'gateway_internal_error',
+        requestId,
+      }, corsHeaders);
     }
   });
 }
