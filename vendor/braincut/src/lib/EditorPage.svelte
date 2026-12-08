@@ -22,6 +22,7 @@
   import MarkersPanel from '#lib/ui/MarkersPanel.svelte';
   import HistoryPanel from '#lib/ui/HistoryPanel.svelte';
   import TextPanel from '#lib/ui/TextPanel.svelte';
+  import TranscriptPanel from '#lib/ui/TranscriptPanel.svelte';
   import AIReviewPanel from '#lib/ui/AIReviewPanel.svelte';
   import MIAChatPanel from '#lib/ui/MIAChatPanel.svelte';
   import VisualFrameReview from '#lib/ui/VisualFrameReview.svelte';
@@ -77,6 +78,7 @@
     { id: 'project', label: 'Media' },
     { id: 'effects', label: 'Effects' },
     { id: 'text', label: 'Text' },
+    { id: 'transcript', label: 'Transcript' },
     { id: 'markers', label: 'Markers' },
     { id: 'history', label: 'History' },
     { id: 'mia', label: 'MIA' },
@@ -253,6 +255,8 @@
             <EffectsPanel />
           {:else if $bottomPanelTab === 'text'}
             <TextPanel />
+          {:else if $bottomPanelTab === 'transcript'}
+            <TranscriptPanel />
           {:else if $bottomPanelTab === 'markers'}
             <MarkersPanel />
           {:else if $bottomPanelTab === 'ai-review'}

@@ -43,6 +43,11 @@ export default defineConfig(({ mode }) => {
           target: env.AI_GATEWAY_PROXY_TARGET || 'http://127.0.0.1:18787',
           changeOrigin: false,
         },
+        '/api/mia': {
+          target: env.MIA_PROXY_TARGET || 'https://every-frame-first-mia.onrender.com',
+          changeOrigin: true,
+          secure: true,
+        },
       },
       host: '127.0.0.1',
       port: 5173,

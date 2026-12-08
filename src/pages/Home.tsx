@@ -512,8 +512,17 @@ export default function Home(): React.JSX.Element {
   );
   const [prompt, setPrompt] = useState('');
   const [styleInterpretation, setStyleInterpretation] = useState<StyleInterpretation | null>(null);
+  const [styleInterpretationApplied, setStyleInterpretationApplied] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
-  const [activeSection, setActiveSection] = useState('creator');
+  const [activeSection, setActiveSection] = useState('home');
+  const [studioMode, setStudioMode] = useState<'beginner' | 'advanced'>(() => {
+    try { return window.localStorage.getItem('every-frame-studio-mode') === 'advanced' ? 'advanced' : 'beginner'; }
+    catch { return 'beginner'; }
+  });
+  const [showWelcomeGuide, setShowWelcomeGuide] = useState(() => {
+    try { return window.localStorage.getItem('every-frame-welcome-complete') !== 'true'; }
+    catch { return true; }
+  });
   const [retouchMode, setRetouchMode] = useState<'off' | 'brush'>('off');
   const [retouchStrength, setRetouchStrength] = useState(55);
   const [brushSize, setBrushSize] = useState(28);
@@ -2031,24 +2040,144 @@ export default function Home(): React.JSX.Element {
     try {
       const result = interpretStylePrompt(prompt);
       setStyleInterpretation(result);
-      commitSnapshot(result.settings, manualAdjustments, localMasks, healStrokes, selection, {
-        filterIntensity: result.filterIntensity,
-        selectedFilterId: result.filterId,
-        ...(result.retouchEnabled ? { retouchStrength: result.retouchStrength } : {}),
-      });
-      filterBaseManualRef.current = null;
-      if (result.retouchEnabled) void runFaceDetection();
-      setCompare(false);
-      setMessage(
-        'Local Style Assistant prepared an editable recipe. Review it, then save it as a Style Recipe.',
-      );
+      setStyleInterpretationApplied(false);
+      setMessage('Suggestion ready. Review the recipe, then choose Apply suggested look to change the photo.');
     } catch (error) {
       setStyleInterpretation(null);
+      setStyleInterpretationApplied(false);
       setMessage(
         error instanceof Error ? error.message : 'Could not interpret that style instruction.',
       );
     }
   };
+
+  const applyStyleInterpretation = () => {
+    if (!styleInterpretation || !hasImage) return;
+    commitSnapshot(styleInterpretation.settings, manualAdjustments, localMasks, healStrokes, selection, {
+      filterIntensity: styleInterpretation.filterIntensity,
+      selectedFilterId: styleInterpretation.filterId,
+      ...(styleInterpretation.retouchEnabled ? { retouchStrength: styleInterpretation.retouchStrength } : {}),
+    });
+    filterBaseManualRef.current = null;
+    if (styleInterpretation.retouchEnabled) void runFaceDetection();
+    setCompare(false);
+    setStyleInterpretationApplied(true);
+    setMessage('Suggested look applied to the working photo. Use Undo to reverse it.');
+  };
+
+  if (activeSection === 'home') {
+    const finishWelcome = () => {
+      setShowWelcomeGuide(false);
+      try { window.localStorage.setItem('every-frame-welcome-complete', 'true'); } catch { /* local preference is optional */ }
+    };
+    const chooseMode = (mode: 'beginner' | 'advanced') => {
+      setStudioMode(mode);
+      try { window.localStorage.setItem('every-frame-studio-mode', mode); } catch { /* local preference is optional */ }
+    };
+    return (
+      <div className="ef-welcome-shell">
+        <header className="ef-welcome-header">
+          <a className="brand" href={import.meta.env.BASE_URL} aria-label="Every Frame First Studio home">
+            <span className="brand-mark">EF</span>
+            <span><strong>EVERY FRAME FIRST</strong><small>CREATIVE STUDIO</small></span>
+          </a>
+          <div className="ef-welcome-header-actions">
+            <span className="local-indicator"><i /> YOUR CREATIVE WORKSPACE</span>
+            <div className="ef-mode-switch" role="group" aria-label="Editing experience">
+              <button className={studioMode === 'beginner' ? 'active' : ''} onClick={() => chooseMode('beginner')}>Beginner</button>
+              <button className={studioMode === 'advanced' ? 'active' : ''} onClick={() => chooseMode('advanced')}>Advanced</button>
+            </div>
+          </div>
+        </header>
+
+        <main className="ef-welcome-main">
+          <section className="ef-hero">
+            <div>
+              <p className="eyebrow">YOUR CREATIVE WORKSPACE</p>
+              <h1>Make something <em>remarkable.</em></h1>
+              <p>Choose a studio and we’ll guide you through the rest. Your original files stay yours.</p>
+            </div>
+            <div className="ef-hero-orbit" aria-hidden="true"><span>EF</span><i /><b /></div>
+          </section>
+
+          {showWelcomeGuide && (
+            <section className="ef-welcome-guide" aria-labelledby="ef-guide-title">
+              <div className="ef-guide-icon" aria-hidden="true">✦</div>
+              <div className="ef-guide-copy">
+                <p className="eyebrow">A QUICK START</p>
+                <h2 id="ef-guide-title">Welcome to your studio</h2>
+                <p>Start with a photo, video or audio file. Make your changes, preview the result, then export when you’re happy.</p>
+                <div className="ef-guide-steps"><span><b>1</b> Import</span><span><b>2</b> Edit</span><span><b>3</b> Preview</span><span><b>4</b> Export</span></div>
+              </div>
+              <button className="button button-quiet" onClick={finishWelcome}>Got it</button>
+            </section>
+          )}
+
+          <section className="ef-studio-choices" aria-label="Choose a creative studio">
+            <button className="ef-studio-card ef-photo-card" onClick={() => { setShowSaved(false); setActiveSection('editor'); }}>
+              <span className="ef-card-symbol" aria-hidden="true">▧</span>
+              <span className="ef-card-tag">IMAGE EDITING</span>
+              <strong>Photo</strong>
+              <span>Edit, retouch and bring your pictures to life.</span>
+              <b className="ef-card-action">Open Photo Studio <i>→</i></b>
+            </button>
+            <button className="ef-studio-card ef-video-card" onClick={() => setActiveSection('creator')}>
+              <span className="ef-card-symbol" aria-hidden="true">▶</span>
+              <span className="ef-card-tag">VIDEO PRODUCTION</span>
+              <strong>Video</strong>
+              <span>Build a story with BrainCUT’s editing timeline.</span>
+              <b className="ef-card-action">Open BrainCUT <i>→</i></b>
+            </button>
+            <Link className="ef-studio-card ef-audio-card" to="/audio">
+              <span className="ef-card-symbol" aria-hidden="true">♫</span>
+              <span className="ef-card-tag">SOUND & PODCASTS</span>
+              <strong>Audio</strong>
+              <span>Record, trim, mix and finish your sound.</span>
+              <b className="ef-card-action">Open Audio Studio <i>→</i></b>
+            </Link>
+          </section>
+
+          <section className="ef-next-steps">
+            <div className="ef-section-heading"><div><p className="eyebrow">SIMPLE BY DESIGN</p><h2>Your creative process</h2></div><span>{studioMode === 'beginner' ? 'Beginner mode' : 'Advanced mode'}</span></div>
+            <div className="ef-process-grid">
+              <div><b>01</b><strong>Import</strong><p>Bring in a photo, video or audio file.</p></div>
+              <div><b>02</b><strong>Edit</strong><p>Use clear tools or explore advanced controls.</p></div>
+              <div><b>03</b><strong>Preview</strong><p>Review your work before you finish.</p></div>
+              <div><b>04</b><strong>Export</strong><p>Save a finished copy in your preferred format.</p></div>
+            </div>
+          </section>
+
+          <section className="ef-recent-section">
+            <div className="ef-section-heading"><div><p className="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Recent photo edits</h2></div><button className="button button-quiet" onClick={() => { setShowSaved(true); setActiveSection('editor'); }}>Open photo library →</button></div>
+            {savedPhotos.length ? (
+              <div className="ef-recent-grid">{savedPhotos.slice(0, 4).map(photo => (
+                <button className="ef-recent-card" key={photo.id} onClick={() => { setActiveSection('editor'); void openSavedPhoto(photo); }}>
+                  <img src={photo.dataUrl} alt="" /><span><strong>{photo.name}</strong><small>{photo.dimensions.width} × {photo.dimensions.height} · Open edit</small></span>
+                </button>
+              ))}</div>
+            ) : <p className="ef-empty-recent">Your saved photo edits will appear here. Video and audio projects remain in their existing project libraries.</p>}
+          </section>
+
+          <section className="ef-more-tools">
+            <div><p className="eyebrow">FOR WHEN YOU’RE READY</p><h2>Explore more tools</h2><p>Nothing is removed. Your specialist editing workspaces are still here.</p></div>
+            <div className="ef-tool-links">
+              <button onClick={() => navigateStudio('retouch', 'retouch-workspace')}>Portrait retouching <span>→</span></button>
+              <button onClick={() => navigateStudio('color', 'color-workspace')}>Color and tone <span>→</span></button>
+              <button onClick={() => navigateStudio('compositing', 'layers-workspace')}>Layers and compositing <span>→</span></button>
+              <button onClick={() => navigateStudio('effects', 'effects-workspace')}>Creative effects <span>→</span></button>
+              <button onClick={() => navigateStudio('assets', 'assets-workspace')}>Assets and presets <span>→</span></button>
+              <button onClick={() => navigateStudio('history', 'history-workspace')}>Edit history <span>→</span></button>
+              <button onClick={() => setActiveSection('cloud-sync')}>Private cloud sync <span>→</span></button>
+              <button onClick={() => navigateStudio('export', 'export-workspace')}>Export center <span>→</span></button>
+            </div>
+          </section>
+        </main>
+        <footer className="ef-welcome-footer"><span>EVERY FRAME FIRST STUDIO</span><span>Made for your next great idea.</span></footer>
+        <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { if (e.target.files) void openFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={batchFileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => { if (e.target.files) void addBatchFiles(e.target.files); e.target.value = ''; }} />
+      </div>
+    );
+  }
 
   if (activeSection === 'creator') {
     return (
@@ -2527,7 +2656,141 @@ export default function Home(): React.JSX.Element {
               )}
             </section>
 
-            <aside className="tools-column">
+            <aside className={`tools-column ${studioMode === 'beginner' ? 'beginner-mode' : ''}`}>
+              <div className="photo-mode-bar" role="group" aria-label="Photo editing experience">
+                <span>EDITING EXPERIENCE</span>
+                <div>
+                  <button className={studioMode === 'beginner' ? 'active' : ''} onClick={() => { setStudioMode('beginner'); try { window.localStorage.setItem('every-frame-studio-mode', 'beginner'); } catch { /* optional preference */ } }}>Simple</button>
+                  <button className={studioMode === 'advanced' ? 'active' : ''} onClick={() => { setStudioMode('advanced'); try { window.localStorage.setItem('every-frame-studio-mode', 'advanced'); } catch { /* optional preference */ } }}>Advanced</button>
+                </div>
+              </div>
+              <details className="photo-tool-guide">
+                <summary>
+                  <span><strong>Tool guide</strong><small>What each button does · examples</small></span>
+                  <span className="guide-toggle" aria-hidden="true">＋</span>
+                </summary>
+                <div className="photo-tool-guide-content">
+                  <p className="guide-intro">Every control below acts on your current working copy. Your original file is not overwritten. Use Undo to step back through supported edits.</p>
+                  <section>
+                    <h3>Canvas toolbar</h3>
+                    <ul>
+                      <li><b>Pointer / move:</b> turn painting tools off and return to normal selection. Example: finish brushing, then switch back before selecting another layer.</li>
+                      <li><b>Brush mask:</b> paint an area for local adjustments. Example: brush over the sky, then lower exposure or saturation for just that area.</li>
+                      <li><b>Healing brush:</b> paint over a small blemish; nearby pixels are blended locally. Example: remove a small dust spot. It is clone-style healing, not generative object removal.</li>
+                      <li><b>Portrait retouch brush:</b> paint the skin area to smooth. Example: softly brush a small cheek area while avoiding eyes, brows and lips.</li>
+                      <li><b>Text (T):</b> add an editable text layer. Example: add a short title or photo credit, then edit its text and appearance in Layers.</li>
+                      <li><b>Crop & transform:</b> open rotation, flip and crop controls. Example: straighten a portrait and trim empty space around it.</li>
+                      <li><b>Compare:</b> switch between the edited result and the original to judge the difference.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Layers & masks</h3>
+                    <ul>
+                      <li><b>＋ Group:</b> create a folder-like layer group; if a layer is selected it is placed inside the new group.</li>
+                      <li><b>＋ Adjustment:</b> add a separate color-and-tone layer so its settings and opacity can be adjusted independently.</li>
+                      <li><b>＋ Text:</b> create a text layer. Example: place a caption above the photo without changing the original pixels.</li>
+                      <li><b>Eye / visibility:</b> show or hide a layer to compare its contribution. The layer is not deleted.</li>
+                      <li><b>Expand / collapse:</b> show or hide a group's contents. <b>Up / Down:</b> change layer stacking order; higher layers appear above lower ones.</li>
+                      <li><b>Paint / Linear / Radial mask:</b> limit a layer's effect to a painted area, a straight gradient, or an oval gradient. Example: brighten only the subject with a radial mask.</li>
+                      <li><b>Reveal / Hide brush:</b> paint where the selected layer effect should appear or be concealed. <b>Invert:</b> reverse the mask. <b>Remove layer mask:</b> remove that mask from the selected layer.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Color, looks & effects</h3>
+                    <ul>
+                      <li><b>Preset / filter tile:</b> apply its named look to the current photo. Example: try a warm preset, then reduce warmth if skin looks too orange.</li>
+                      <li><b>Filter search / category:</b> find looks by name or filter family. <b>Star:</b> save or remove a filter from Favorites. <b>Load more:</b> show more filter choices.</li>
+                      <li><b>Light, contrast, color and warmth sliders:</b> change the corresponding global image setting. The displayed number is the current setting.</li>
+                      <li><b>Curves:</b> adjust tonal brightness by channel. <b>HSL:</b> adjust a color family’s hue, saturation and lightness. Example: reduce green saturation without dulling the whole image.</li>
+                      <li><b>Reset:</b> return supported global adjustments and local effects to their defaults. Use Undo immediately if you did not intend to reset.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Crop, selection & local adjustments</h3>
+                    <ul>
+                      <li><b>Rotate left / right:</b> turn the image by 90 degrees. <b>Flip horizontal / vertical:</b> mirror the image on that axis.</li>
+                      <li><b>Crop frame / Apply crop:</b> define and commit the visible area. <b>Reset geometry:</b> restore the default crop and orientation.</li>
+                      <li><b>Select / Add / Subtract:</b> paint a selection, add to it, or remove from it. <b>Invert:</b> select the opposite area. <b>Clear:</b> remove the selection.</li>
+                      <li><b>Dodge:</b> paint to lighten an area. <b>Burn:</b> paint to darken it. Change exposure for strength and brush size for coverage.</li>
+                      <li><b>Linear / Radial local mask:</b> drag on the image to position a gradient mask; adjust feather and strength for a gradual transition.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Portrait retouch</h3>
+                    <ul>
+                      <li><b>Auto face detect:</b> find facial landmarks on this device so skin effects and overlays can align to faces. Example: run it before makeup or glasses.</li>
+                      <li><b>Subtle / Balanced / Strong:</b> set skin-smoothing intensity. <b>Brush:</b> paint the retouch area manually. <b>Clear retouch:</b> remove the face detection and retouch strokes.</li>
+                      <li><b>Blush / Lip color / Eye color:</b> adjust face-aligned makeup after detection. <b>Accessories:</b> place a face-tracked overlay such as glasses or a crown; sliders change size, position, rotation and opacity.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Style recipes, batch & history</h3>
+                    <ul>
+                      <li><b>Save current edits as Style Recipe:</b> save the current settings under a name. Example: save “Warm indoor portraits” to reuse on a set of photos.</li>
+                      <li><b>Add batch photos:</b> choose multiple images. <b>Preview recipe on all:</b> generate previews using the selected recipe. <b>Export batch:</b> save the processed copies. <b>Clear batch:</b> empty the queue.</li>
+                      <li><b>Undo / Redo:</b> move backward or forward through edit history. Selecting a history state jumps to that saved state.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Additional editing engines</h3>
+                    <ul>
+                      <li><b>Fabric.js:</b> add movable text, shapes or freehand drawing over the photo. “Apply flattened composition” brings the overlay back as a flattened working image; it is marked experimental and is not a fully editable layer stack in the main editor.</li>
+                      <li><b>PixiJS:</b> preview GPU-accelerated brightness, contrast and saturation. “Apply to document” commits those values as editable, undoable settings.</li>
+                      <li><b>Cropper.js:</b> drag, zoom and rotate a precision crop. “Apply crop to document” adds an editable, undoable crop/rotation transform.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Save & export</h3>
+                    <ul>
+                      <li><b>Save to library:</b> keep a local copy in this browser’s photo library so you can reopen it later.</li>
+                      <li><b>Export photo:</b> render a finished full-resolution copy and download it as JPEG, PNG or WebP. Export does not overwrite the source file.</li>
+                    </ul>
+                  </section>
+                  <p className="guide-footnote">Controls that need a photo, selected layer, selected mask or detected face stay disabled until that prerequisite exists. “Describe the look” is an offline, rule-based style interpreter—not a connected generative AI model.</p>
+                </div>
+              </details>
+              {studioMode === 'beginner' && (
+                <section className="tool-panel beginner-quick-panel" aria-labelledby="beginner-edit-title">
+                  <div className="section-title">
+                    <div><p className="eyebrow">QUICK PHOTO EDIT</p><h2 id="beginner-edit-title">Make it look right</h2></div>
+                    <span className="beginner-step">{hasImage ? 'STEP 2 OF 3' : 'STEP 1 OF 3'}</span>
+                  </div>
+                  {!hasImage ? (
+                    <div className="beginner-empty-state">
+                      <span aria-hidden="true">↥</span>
+                      <strong>First, add a photo</strong>
+                      <p>Choose an image to unlock simple looks and easy adjustments.</p>
+                      <button className="button button-primary" onClick={() => fileInputRef.current?.click()}>Choose a photo</button>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="beginner-help">Start with a look. You can fine-tune it below and undo anything you don’t like.</p>
+                      <div className="preset-grid beginner-preset-grid">
+                        {PRESETS.slice(0, 5).map((preset) => (
+                          <button key={preset.id} className={`preset-chip ${activePreset === preset.id ? 'selected' : ''}`} onClick={() => applyPreset(preset)}>
+                            <span className={`preset-swatch swatch-${preset.id}`} /><span>{preset.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {([
+                        ['brightness', 'Light', 50, 150, '%'],
+                        ['contrast', 'Contrast', 50, 160, '%'],
+                        ['saturation', 'Color', 0, 180, '%'],
+                        ['warmth', 'Warmth', -60, 60, ''],
+                      ] as const).map(([key, label, min, max, unit]) => (
+                        <label className="range-control beginner-range" key={key}>
+                          <span><span>{label}</span><strong>{adjustments[key]}{unit}</strong></span>
+                          <input type="range" min={min} max={max} value={adjustments[key]} onChange={(e) => updateAdjustment(key, Number(e.target.value))} />
+                        </label>
+                      ))}
+                      <div className="beginner-actions">
+                        <button className="button button-quiet" onClick={undo} disabled={!canUndo}>Undo last change</button>
+                        <button className="button button-primary" onClick={exportPhoto} disabled={busy}>Finish & export</button>
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
               <div className="workspace-switcher" role="tablist" aria-label="Editing workspace">
                 <button
                   role="tab"
@@ -4667,15 +4930,25 @@ export default function Home(): React.JSX.Element {
                       <span>Saturation {Math.round(styleInterpretation.settings.saturation)}%</span>
                       <span>Warmth {Math.round(styleInterpretation.settings.warmth)}</span>
                     </div>
-                    <button
-                      className="button button-primary style-save-button"
-                      onClick={() => {
-                        void saveCurrentStyle(styleRecipeName.trim() || 'AI Style Recipe');
-                      }}
-                      disabled={!hasImage || batchBusy}
-                    >
-                      Save proposed look as Style Recipe
-                    </button>
+                    <div className="style-assistant-actions">
+                      <button
+                        className="button button-primary"
+                        onClick={applyStyleInterpretation}
+                        disabled={!hasImage || styleInterpretationApplied}
+                      >
+                        {styleInterpretationApplied ? 'Suggested look applied' : 'Apply suggested look'}
+                      </button>
+                      <button
+                        className="button button-quiet style-save-button"
+                        onClick={() => {
+                          void saveCurrentStyle(styleRecipeName.trim() || 'Local Style Recipe');
+                        }}
+                        disabled={!hasImage || batchBusy || !styleInterpretationApplied}
+                      >
+                        Save as Style Recipe
+                      </button>
+                    </div>
+                    {!styleInterpretationApplied && <p className="tool-note">Nothing has changed yet. Apply the suggestion first; then you can save it for batch use.</p>}
                   </div>
                 )}
                 <p className="tool-note">
