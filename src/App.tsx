@@ -7,6 +7,7 @@ const AudioStudio = React.lazy(() => import('./pages/AudioStudio'));
 const Cull = React.lazy(() => import('./pages/Cull'));
 const Gallery = React.lazy(() => import('./pages/Gallery'));
 const Privacy = React.lazy(() => import('./pages/Privacy'));
+const MotionTemplates = React.lazy(() => import('./pages/MotionTemplates'));
 
 export default function App(): React.JSX.Element {
   return (
@@ -24,6 +25,22 @@ export default function App(): React.JSX.Element {
                 }
               >
                 <Cull />
+              </React.Suspense>
+            </AuthBoundary>
+          }
+        />
+        <Route
+          path="/motion-templates"
+          element={
+            <AuthBoundary>
+              <React.Suspense
+                fallback={
+                  <main className="auth-screen">
+                    <p className="auth-muted">Loading motion templates…</p>
+                  </main>
+                }
+              >
+                <MotionTemplates />
               </React.Suspense>
             </AuthBoundary>
           }

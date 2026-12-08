@@ -84,6 +84,9 @@ export default function EditorToolbar({
       {tab('assets', 'assets-workspace', 'Batch', LayoutGrid)}
       {tab('export', 'export-workspace', 'Deliver', Download)}
       {tab('creator', '', 'Video Studio', Clapperboard)}
+      <Link to="/motion-templates" className="pro-workspace-tab" aria-label="Open motion templates">
+        <Clapperboard size={15} aria-hidden="true" /> Motion Templates
+      </Link>
       <Link to="/audio" className="pro-workspace-tab" aria-label="Open Audio Studio">
         <AudioLines size={15} aria-hidden="true" /> Audio Studio
       </Link>
