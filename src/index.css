@@ -3975,3 +3975,204 @@ body {
 @media (max-width: 620px) {
   .video-studio-frame-brand { display: none; }
 }
+
+/* Nextcloud WebDAV workspace */
+.nextcloud-storage,
+.nextcloud-recipes {
+  margin: 28px 0;
+  padding: 22px;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  background: #11130f99;
+}
+.nextcloud-heading-row,
+.nextcloud-browser-toolbar,
+.nextcloud-actions,
+.nextcloud-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nextcloud-heading-row h2,
+.nextcloud-recipes h2 {
+  margin: 2px 0 0;
+  color: #f0ede5;
+  font-size: 20px;
+  font-weight: 600;
+}
+.nextcloud-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #a8aa9d;
+  font:
+    10px 'DM Mono',
+    monospace;
+  letter-spacing: 0.1em;
+}
+.nextcloud-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8d9185;
+}
+.nextcloud-status.is-connected i {
+  background: #a7c08a;
+  box-shadow: 0 0 10px #a7c08a88;
+}
+.nextcloud-connect-form {
+  display: grid;
+  gap: 9px;
+  margin-top: 20px;
+}
+.nextcloud-connect-form label {
+  color: #c4c4b8;
+  font-size: 12px;
+}
+.nextcloud-connect-form input,
+.nextcloud-new-folder input {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #ffffff24;
+  border-radius: 7px;
+  outline: none;
+  background: #0d0f0c;
+  color: #f2efe7;
+  font: inherit;
+}
+.nextcloud-connect-form input:focus,
+.nextcloud-new-folder input:focus {
+  border-color: #a7c08a;
+}
+.nextcloud-connect-form .button {
+  justify-self: start;
+  margin-top: 8px;
+}
+.nextcloud-hint,
+.nextcloud-recipes p {
+  margin: 4px 0 0;
+  color: #aeb1a5;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.nextcloud-browser {
+  margin-top: 20px;
+}
+.nextcloud-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #7f8578;
+  font-size: 12px;
+}
+.nextcloud-breadcrumb button,
+.nextcloud-file-meta button,
+.nextcloud-up {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #d6ddc9;
+  font: inherit;
+  cursor: pointer;
+}
+.nextcloud-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.nextcloud-upload-button {
+  position: relative;
+  overflow: hidden;
+}
+.nextcloud-upload-button input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.nextcloud-new-folder {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 280px;
+}
+.nextcloud-new-folder input {
+  flex: 1;
+  width: 100%;
+}
+.nextcloud-file-list {
+  border: 1px solid #ffffff16;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.nextcloud-file-row {
+  justify-content: flex-start;
+  padding: 12px 14px;
+  border-bottom: 1px solid #ffffff12;
+}
+.nextcloud-file-row:last-child {
+  border-bottom: 0;
+}
+.nextcloud-file-icon {
+  width: 22px;
+  color: #a7c08a;
+  text-align: center;
+}
+.nextcloud-file-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.nextcloud-file-meta strong,
+.nextcloud-file-meta button {
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: #eeeae1;
+  font-size: 12px;
+  font-weight: 600;
+}
+.nextcloud-file-meta small {
+  color: #999d91;
+  font-size: 10px;
+}
+.nextcloud-empty {
+  margin: 0;
+  padding: 22px;
+  color: #aeb1a5;
+  font-size: 12px;
+  text-align: center;
+}
+.nextcloud-up {
+  margin: 0 0 10px;
+  color: #c4c9b9;
+  font-size: 11px;
+}
+.nextcloud-recipes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.nextcloud-recipes .cloud-sync-account {
+  margin: 4px 0;
+}
+.nextcloud-recipes .cloud-sync-message {
+  margin: 0;
+}
+@media (max-width: 620px) {
+  .nextcloud-storage,
+  .nextcloud-recipes {
+    padding: 16px;
+  }
+  .nextcloud-heading-row,
+  .nextcloud-browser-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .nextcloud-new-folder {
+    flex-basis: 100%;
+  }
+}
