@@ -1,0 +1,11 @@
+// Base44 backend + existing Vite frontend for Every Frame First Studio.
+{
+  "name": "every-frame-first-studio",
+  "visibility": "private",
+  "site": {
+    "installCommand": "npm install",
+    "buildCommand": "npm run build",
+    "serveCommand": "npm run dev",
+    "outputDirectory": "./dist"
+  }
+}

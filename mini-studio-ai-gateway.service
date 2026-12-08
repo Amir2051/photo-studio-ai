@@ -1,0 +1,15 @@
+[Unit]
+Description=Mini Studio authenticated AI gateway
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ronzoro/dev-terminal/photo-studio-ai
+EnvironmentFile=/home/ronzoro/dev-terminal/photo-studio-ai/.env
+ExecStart=/usr/bin/npm run gateway
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

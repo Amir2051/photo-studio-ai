@@ -196,3 +196,28 @@ describe('server-side AI gateway', () => {
     });
   });
 });
+
+
+describe('local Qwen adapter', () => {
+  it('uses loopback Ollama without sending provider credentials', async () => {
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe('http://127.0.0.1:11434/api/chat');
+      expect(new Headers(init.headers).has('authorization')).toBe(false);
+      const request = JSON.parse(String(init.body));
+      expect(request.model).toBe('qwen2.5-coder:14b');
+      expect(request.stream).toBe(false);
+      return new Response(JSON.stringify({ message: { content: 'Local response' } }), { status: 200 });
+    });
+    await withServer({ config: { ...config, provider: 'ollama', openRouterApiKey: undefined, defaultModel: 'qwen2.5-coder:14b', allowedModels: ['qwen2.5-coder:14b'] }, fetchImpl }, async (base) => {
+      const response = await fetch(base + '/api/ai/chat', { method: 'POST', headers: { authorization: 'Bearer valid-test-token', 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'test' }] }) });
+      expect(response.status).toBe(200);
+      expect((await response.json()).content).toBe('Local response');
+    });
+  });
+  it('rejects non-loopback local AI targets', async () => {
+    await withServer({ config: { ...config, provider: 'ollama', ollamaHost: 'example.com' } }, async (base) => {
+      const response = await fetch(base + '/api/ai/chat', { method: 'POST', headers: { authorization: 'Bearer valid-test-token', 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'test' }] }) });
+      expect(response.status).toBe(503);
+    });
+  });
+});

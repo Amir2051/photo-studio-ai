@@ -1,0 +1,57 @@
+{
+  "name": "StyleRecipe",
+  "type": "object",
+  "properties": {
+    "recipe_name": {
+      "type": "string",
+      "description": "Saved edit recipe name"
+    },
+    "category": {
+      "type": "string",
+      "description": "Filter or workflow category"
+    },
+    "description": {
+      "type": "string"
+    },
+    "recipe_json": {
+      "type": "string",
+      "description": "Versioned recipe settings JSON; no source image data"
+    },
+    "preview_url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "source_project_id": {
+      "type": "string"
+    },
+    "schema_version": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1
+    },
+    "owner_firebase_uid": {
+      "type": "string",
+      "description": "Firebase Auth UID that owns this record; access only through the verified studio-sync function"
+    },
+    "local_recipe_id": {
+      "type": "string",
+      "description": "Stable local IndexedDB recipe ID"
+    },
+    "updated_at_local": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "recipe_name",
+    "recipe_json",
+    "local_recipe_id",
+    "owner_firebase_uid"
+  ],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}

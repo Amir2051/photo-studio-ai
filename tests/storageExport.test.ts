@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { exportPhotosToZip, getPhoto, savePhoto } from '../src/lib/storage';
+import { DEFAULT_MANUAL_ADJUSTMENTS } from '../src/lib/manualEditing';
 import type { Photo } from '../src/lib/types';
 
 describe('photo archive export', () => {
@@ -154,5 +155,51 @@ describe('photo archive export', () => {
 
   it('rejects an empty selection instead of creating a misleading archive', async () => {
     await expect(exportPhotosToZip(['not-a-saved-photo'])).rejects.toThrow(/No saved photos/);
+  });
+});
+
+describe('portrait project persistence', () => {
+  it('round-trips face retouch, makeup, accessories, and filter intensity', async () => {
+    const id = 'portrait-project-' + crypto.randomUUID();
+    const photo: Photo = {
+      id,
+      name: 'portrait-project.png',
+      type: 'png',
+      size: 5,
+      dimensions: { width: 1, height: 1 },
+      dataUrl: 'data:image/png;base64,aGVsbG8=',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      edits: [],
+      filterId: 'editorial-softbox',
+      filterIntensity: 68,
+      filterBaseManualSettings: { ...DEFAULT_MANUAL_ADJUSTMENTS, exposure: 12, contrast: -8 },
+      retouchStrength: 42,
+      retouchStrokes: [{ points: [{ x: 0.2, y: 0.4 }], size: 18 }],
+      faceLandmarks: [
+        [
+          { x: 0.3, y: 0.2 },
+          { x: 0.5, y: 0.6 },
+        ],
+      ],
+      faceMakeup: { blush: 20, lipstick: 35, eyeshadow: 12 },
+      faceAccessory: 'glasses',
+      faceAccessorySettings: { scale: 110, offsetX: 3, offsetY: -2, rotation: 4, opacity: 82 },
+      isOriginalRequired: true,
+      tags: [],
+    };
+
+    await savePhoto(photo);
+    await expect(getPhoto(id)).resolves.toMatchObject({
+      filterId: 'editorial-softbox',
+      filterIntensity: 68,
+      filterBaseManualSettings: photo.filterBaseManualSettings,
+      retouchStrength: 42,
+      retouchStrokes: photo.retouchStrokes,
+      faceLandmarks: photo.faceLandmarks,
+      faceMakeup: photo.faceMakeup,
+      faceAccessory: 'glasses',
+      faceAccessorySettings: photo.faceAccessorySettings,
+    });
   });
 });

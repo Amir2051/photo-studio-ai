@@ -11,6 +11,7 @@ const DEFAULT_RATE_LIMIT = 20;
 const MAX_RATE_BUCKETS = 10000;
 const RATE_BUCKET_CLEANUP_INTERVAL = 256;
 const UPSTREAM_TIMEOUT_MS = 30000;
+const LOCAL_TIMEOUT_MS = 120000;
 
 function sendJson(res, status, body, headers = {}) {
   res.writeHead(status, {
@@ -191,8 +192,12 @@ export function createAiGatewayServer({
       );
     }
 
+    const localMode = config.provider === 'ollama';
+    if (localMode && !['127.0.0.1', 'localhost', '::1'].includes(config.ollamaHost || '127.0.0.1')) {
+      return sendJson(res, 503, { error: 'Local AI must use a loopback address.', requestId });
+    }
     if (
-      !config.openRouterApiKey ||
+      (!localMode && !config.openRouterApiKey) ||
       !config.defaultModel ||
       !config.allowedModels?.includes(config.defaultModel)
     ) {
@@ -212,21 +217,21 @@ export function createAiGatewayServer({
       const body = await readJson(req);
       const messages = validateMessages(body?.messages);
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), localMode ? LOCAL_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
       try {
-        const upstream = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
+        const upstream = await fetchImpl(localMode
+          ? `http://${config.ollamaHost || '127.0.0.1'}:${config.ollamaPort || 11434}/api/chat`
+          : 'https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${config.openRouterApiKey}`,
+            ...(localMode ? {} : { authorization: `Bearer ${config.openRouterApiKey}` }),
             'content-type': 'application/json',
-            'http-referer': config.appUrl || 'http://localhost',
-            'x-title': 'Every Frame First Studio',
+            ...(localMode ? {} : { 'http-referer': config.appUrl || 'http://localhost', 'x-title': 'Every Frame First Studio' }),
           },
           body: JSON.stringify({
             model: config.defaultModel,
             messages,
-            max_tokens: 700,
-            temperature: 0.4,
+            ...(localMode ? { stream: false, options: { num_predict: 700, temperature: 0.2 } } : { max_tokens: 700, temperature: 0.4 }),
           }),
           signal: controller.signal,
         });
@@ -236,7 +241,7 @@ export function createAiGatewayServer({
             requestId,
           });
         const result = await upstream.json();
-        const content = result?.choices?.[0]?.message?.content;
+        const content = localMode ? result?.message?.content : result?.choices?.[0]?.message?.content;
         if (typeof content !== 'string' || !content.trim()) {
           return sendJson(res, 502, {
             error: 'The AI provider returned no usable text.',
@@ -269,6 +274,9 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
     authIssuer: process.env.AUTH_ISSUER,
     authAudience: process.env.AUTH_AUDIENCE,
     openRouterApiKey: process.env.OPENROUTER_API_KEY,
+    provider: process.env.AI_PROVIDER || 'openrouter',
+    ollamaHost: process.env.OLLAMA_HOST_FOR_GATEWAY || '127.0.0.1',
+    ollamaPort: Number(process.env.OLLAMA_PORT_FOR_GATEWAY || 11434),
     defaultModel: process.env.AI_DEFAULT_MODEL,
     allowedModels: (process.env.AI_ALLOWED_MODELS || '')
       .split(',')

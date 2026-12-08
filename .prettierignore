@@ -1,2 +1,5 @@
 public/models/**
 public/mediapipe/**
+
+# Keep upstream FFmpeg WebAssembly assets unchanged
+public/vendor/ffmpeg/ffmpeg-core.js

@@ -1,0 +1,15 @@
+[Unit]
+Description=Mini Studio web application
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ronzoro/dev-terminal/photo-studio-ai
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

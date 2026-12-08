@@ -1,0 +1,82 @@
+{
+  "name": "StudioAsset",
+  "type": "object",
+  "properties": {
+    "project_id": {
+      "type": "string",
+      "description": "Owning StudioProject record ID"
+    },
+    "local_asset_id": {
+      "type": "string",
+      "description": "Stable ID from the local editor library"
+    },
+    "asset_name": {
+      "type": "string",
+      "description": "Original or user-facing file name"
+    },
+    "asset_type": {
+      "type": "string",
+      "enum": [
+        "photo",
+        "video",
+        "audio",
+        "export",
+        "thumbnail"
+      ]
+    },
+    "mime_type": {
+      "type": "string"
+    },
+    "storage_url": {
+      "type": "string",
+      "format": "uri",
+      "description": "Uploaded file URL; binary media is stored outside the entity"
+    },
+    "thumbnail_url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "duration_seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "checksum_sha256": {
+      "type": "string"
+    },
+    "metadata_json": {
+      "type": "string",
+      "description": "Versioned metadata; excludes raw media bytes"
+    },
+    "owner_firebase_uid": {
+      "type": "string",
+      "description": "Firebase Auth UID that owns this record; access only through the verified studio-sync function"
+    }
+  },
+  "required": [
+    "project_id",
+    "local_asset_id",
+    "asset_name",
+    "asset_type",
+    "mime_type",
+    "storage_url",
+    "owner_firebase_uid"
+  ],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}

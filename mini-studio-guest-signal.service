@@ -1,0 +1,17 @@
+[Unit]
+Description=Mini Studio guest media signaling
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ronzoro/dev-terminal/photo-studio-ai
+EnvironmentFile=/home/ronzoro/dev-terminal/photo-studio-ai/.env
+Environment=GUEST_SIGNAL_HOST=127.0.0.1
+Environment=GUEST_SIGNAL_PORT=18788
+ExecStart=/usr/bin/npm run guest-signal
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

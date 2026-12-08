@@ -1,0 +1,65 @@
+{
+  "name": "StudioProject",
+  "type": "object",
+  "properties": {
+    "project_name": {
+      "type": "string",
+      "description": "User-facing project name"
+    },
+    "project_type": {
+      "type": "string",
+      "enum": [
+        "photo",
+        "video",
+        "podcast"
+      ],
+      "description": "Workspace type"
+    },
+    "description": {
+      "type": "string",
+      "description": "Optional project notes"
+    },
+    "local_project_id": {
+      "type": "string",
+      "description": "Stable ID from the local-first editor"
+    },
+    "cover_image_url": {
+      "type": "string",
+      "format": "uri",
+      "description": "Optional preview image URL; never a raw image payload"
+    },
+    "project_metadata_json": {
+      "type": "string",
+      "description": "Versioned, non-binary project metadata JSON"
+    },
+    "schema_version": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1
+    },
+    "last_opened_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "is_archived": {
+      "type": "boolean",
+      "default": false
+    },
+    "owner_firebase_uid": {
+      "type": "string",
+      "description": "Firebase Auth UID that owns this record; access only through the verified studio-sync function"
+    }
+  },
+  "required": [
+    "project_name",
+    "project_type",
+    "local_project_id",
+    "owner_firebase_uid"
+  ],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}
