@@ -26,8 +26,8 @@ The browser app is served from `https://studio.safenestt.com`. Cross-origin WebD
 
 The Nextcloud host now has a narrow Apache configuration:
 
-- CORS allow-origin is exactly `https://studio.safenestt.com` (not `*`).
-- CORS is applied only to that Origin; other origins receive no allow-origin header.
+- CORS uses an exact-origin allowlist (never `*`): the live origin `https://studio.safenestt.com` and the isolated test origin `https://minu-studio-preview-git-feat-phase2-t-eb5609-moussaadam200-5038.vercel.app`.
+- The preview origin is temporary/test-only and should be removed from the allowlist after testing; all other origins receive no allow-origin header.
 - Allowed methods: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL.
 - Allowed headers: Authorization, Depth, Content-Type, If-None-Match, OCS-APIRequest.
 - Actual DAV operations remain authenticated by Nextcloud app password.
