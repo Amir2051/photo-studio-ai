@@ -182,3 +182,46 @@ Verification after implementation:
 - Rebuilt `vendor/braincut/build/` (49 generated files) and synchronized the new build to `public/video-studio/`, preserving 77 older hashed assets so already-open/cached editor clients are not broken (126 served files total). Confirmed the new approval code is present and query-based auto-connect code is absent from the generated client bundle.
 
 Not done: no deployment, remote agent service startup, production authentication changes, AI provider connection, transcription, or media upload. The local-agent bridge remains off by default.
+
+## 11. AI Director operating modes and 12GB GPU baseline (2026-12-07)
+
+Product decision: design the first AI Director implementation for a dedicated 12GB NVIDIA GPU baseline. The GPU is a future hardware target, not a dependency on the current production deployment. Do not assume 16GB VRAM or multiple large models resident at once.
+
+### Operating modes
+
+**A. Prepare before recording**
+- Build a production brief from the user's topic, format, duration, participants, and destination platforms.
+- Prepare a scene/segment outline, question prompts, camera/shot plan, speaker labels, lower thirds, intro/outro, brand overlays, caption style, and export presets.
+- Let the user review and adjust the plan before recording begins.
+- Persist the plan as project metadata and timeline templates; do not generate or modify source footage.
+
+**B. Live Director during recording**
+- Observe recording feeds and audio levels without interrupting or modifying the original recording.
+- Capture timecoded speaker changes, transcript segments, silence/quality events, scene changes, and candidate highlights.
+- Build a separate non-destructive draft timeline continuously in the background.
+- Provide live suggestions and optional camera-switch recommendations. Automatic camera switching must be opt-in, visibly indicated, and immediately overridable by the operator.
+- If analysis falls behind, recording continues normally; queue or skip analysis rather than dropping frames or risking source capture.
+
+**C. Auto Editor after recording**
+- Turn the live markers and full source analysis into an editable rough cut.
+- Propose pauses/cuts, camera selections, chapter boundaries, captions, highlights, short clips, and selected B-roll placements.
+- Show source IDs and exact time ranges for proposed edits; require review/approval before publishing or external uploads.
+- Render from the approved project state through BrainCUT/FFmpeg and preserve the original source media.
+
+### 12GB GPU engineering budget
+
+- Treat 12GB VRAM as a constrained inference/acceleration budget, not a full model-training or long-form synthetic-video budget.
+- Prefer one primary quantized 7B–8B language model at a time for local planning and tool use; load specialist models sequentially or queue work rather than assuming concurrent residency.
+- Use the GPU where it materially helps transcription, vision/scene analysis, and supported media acceleration. Provide CPU or explicitly approved cloud-provider fallback when a model does not fit or real-time inference cannot keep pace.
+- Keep model context, batch size, resolution, and concurrent jobs configurable so memory use can be bounded. Monitor VRAM and degrade gracefully.
+- Do not make a 14B model, full foundation-model training, or full-length generative video a baseline acceptance requirement. Use generative video selectively for short B-roll only when the user explicitly enables a paid provider.
+- The original recording and deterministic timeline/render pipeline remain authoritative; AI inference is advisory and must never be allowed to block or corrupt capture.
+
+### AI Director acceptance criteria
+
+- A user can create and approve a production plan before starting a recording.
+- Recording starts and continues even when AI analysis is unavailable, delayed, or disabled.
+- Live analysis produces timestamped events and a separate draft timeline without altering source media.
+- Manual camera/recording controls always take priority; any auto-switch mode is explicitly enabled and can be overridden immediately.
+- After recording, the user can review, edit, approve, reject, and re-render the proposed timeline.
+- The first supported hardware profile is validated against a 12GB VRAM ceiling, including model load, context, concurrent tasks, and fallback behavior.
