@@ -211,11 +211,19 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
     background: var(--bg-surface);
   }
 
+  /* The editor panel clips its own body. Keep each mixer section in this
+     scroll container so the full multicamera controls remain reachable. */
+  .mixer > :global(*) {
+    flex-shrink: 0;
+  }
+
   .strips {
-    flex: 1;
+    flex: 0 0 220px;
     display: flex;
     gap: 1px;
     padding: 6px 4px;
