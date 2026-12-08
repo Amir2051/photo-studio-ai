@@ -30,9 +30,25 @@ export default defineConfig({
     exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util']
   },
   server: {
+    // Development-only same-origin bridge: the browser stores the RZ Agent
+    // HttpOnly cookie on localhost, while the trusted Studio Origin is sent
+    // upstream for the RZ Agent's CSRF/CORS origin checks. Production builds
+    // do not include or use this Vite dev-server proxy.
+    proxy: {
+      '/v1': {
+        target: process.env.RZ_AGENT_PROXY_TARGET || 'https://rz-ai-agent-pr-59.onrender.com',
+        changeOrigin: true,
+        secure: true,
+        headers: { Origin: 'https://studio.safenestt.com' },
+      },
+    },
     watch: {
-      // media people drop next to the checkout must not trigger reloads
-      ignored: ['**/*.mp4', '**/*.mov', '**/*.mkv', '**/*.webm', '**/*.wav', '**/*.mp3', '**/*.braincut']
+      // The Kali session has exhausted inotify watchers across other workspaces.
+      // Polling keeps HMR reliable without requiring a system-wide sysctl change.
+      usePolling: true,
+      interval: 1500,
+      // Generated output and media dropped next to the checkout must not trigger reloads.
+      ignored: ['**/.svelte-kit/**', '**/*.mp4', '**/*.mov', '**/*.mkv', '**/*.webm', '**/*.wav', '**/*.mp3', '**/*.braincut']
     }
   },
   test: {

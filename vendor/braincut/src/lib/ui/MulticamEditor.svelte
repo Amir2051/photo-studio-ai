@@ -49,6 +49,7 @@
   let videoEls: Array<HTMLVideoElement | undefined> = [];
   let liveVideoEls: Array<HTMLVideoElement | undefined> = [];
   let cameraDevices = $state<MediaDeviceInfo[]>([]);
+  let cameraAccessBusy = $state(false);
   let microphoneDevices = $state<MediaDeviceInfo[]>([]);
   let cameraDeviceIds = $state(['', '', '', '']);
   let liveStreams = $state.raw<Array<MediaStream | null>>([null, null, null, null]);
@@ -190,7 +191,15 @@
       return 'none';
     });
     syncTimer = setInterval(syncPreviewPlayback, 90);
-    void refreshCaptureDevices();
+    // If this site already has camera permission, bring the first available camera
+    // straight into Host 1. A fresh permission prompt is still initiated by the user.
+    void (async () => {
+      await refreshCaptureDevices();
+      const firstAvailableCamera = cameraDevices.find((device) => device.deviceId);
+      if (firstAvailableCamera && firstAvailableCamera.label && !liveStreams.some(Boolean)) {
+        await connectLiveCamera(0, firstAvailableCamera.deviceId);
+      }
+    })();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshCaptureDevices);
   });
 
@@ -340,6 +349,52 @@
       if (!microphoneDevices.some((device) => device.deviceId === microphoneDeviceId)) microphoneDeviceId = microphoneDevices[0]?.deviceId ?? '';
       cameraDeviceIds = cameraDeviceIds.map((id, index) => id && cameraDevices.some((device) => device.deviceId === id) ? id : (liveStreams[index] ? id : ''));
     } catch { status = 'Could not list capture devices. Check browser permissions and try again.'; }
+  }
+
+  async function enableCameraAccess(index = 0) {
+    if (cameraAccessBusy || liveStreams[index]) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status = 'Camera access is unavailable. Open this studio on localhost or HTTPS in a browser that supports camera capture.';
+      return;
+    }
+    cameraAccessBusy = true;
+    let stream: MediaStream | null = null;
+    try {
+      // The user gesture both grants permission and supplies the actual Host preview stream.
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } },
+        audio: false
+      });
+      const track = stream.getVideoTracks()[0];
+      const selectedDeviceId = track?.getSettings().deviceId ?? '';
+      liveStreams = liveStreams.map((current, slot) => slot === index ? stream : current);
+      cameraDeviceIds = cameraDeviceIds.map((id, slot) => slot === index ? selectedDeviceId : id);
+      await tick();
+      const video = liveVideoEls[index];
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => undefined);
+      }
+      stream = null; // ownership transferred to liveStreams; onDestroy stops it
+      await refreshCaptureDevices();
+      if (!cameraDeviceIds[index] && cameraDevices[0]) {
+        cameraDeviceIds = cameraDeviceIds.map((id, slot) => slot === index ? cameraDevices[0].deviceId : id);
+      }
+      activeAngle = index;
+      status = `${angleSlots[index].label} live camera connected · preview ready.`;
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : '';
+      status = name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'Firefox blocked camera access. Set Camera to Allow for this localhost site in Firefox site permissions, then try again.'
+        : name === 'NotFoundError'
+          ? 'Firefox could not find a camera. Kali detects the ACER webcam, so check Firefox device access.'
+          : name === 'NotReadableError'
+            ? 'The webcam is busy in another application or browser tab. Close the other camera app and retry.'
+            : error instanceof Error ? `Camera access failed: ${error.message}` : 'Camera access failed. Check Firefox camera permissions.';
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
+      cameraAccessBusy = false;
+    }
   }
 
   async function connectLiveCamera(index: number, deviceId: string) {
@@ -1089,8 +1144,9 @@
           <div class="window-primary-actions">
             <select aria-label={`Live camera input for ${angle.label}`} bind:value={cameraDeviceIds[i]} disabled={isRecording || recordingBusy || !!liveStreams[i]} onchange={(event) => void connectLiveCamera(i, event.currentTarget.value)}>
               <option value="">{liveStreams[i] ? 'Camera connected' : 'Connect live camera…'}</option>
-              {#each cameraDevices as device (device.deviceId)}<option value={device.deviceId} disabled={liveStreams.some((stream, slot) => slot !== i && !!stream && stream.getVideoTracks()[0]?.getSettings().deviceId === device.deviceId)}>{device.label || 'Camera input'}</option>{/each}
+              {#each cameraDevices as device (device.deviceId)}<option value={device.deviceId} disabled={liveStreams.some((stream, slot) => slot !== i && !!stream && stream.getVideoTracks()[0]?.getSettings().deviceId === device.deviceId)}>{device.label || `Camera ${cameraDevices.indexOf(device) + 1} · permission needed`}</option>{/each}
             </select>
+            {#if !liveStreams[i]}<button type="button" class="capture-connect" disabled={cameraAccessBusy || isRecording || recordingBusy} onclick={() => void enableCameraAccess(i)}>{cameraAccessBusy ? 'Requesting…' : 'Request / refresh camera permission'}</button>{/if}
             {#if liveStreams[i] && !isRecording}<button type="button" class="capture-disconnect" onclick={() => void disconnectLiveCamera(i)}>Disconnect</button>{/if}
             {#if angle.media}
               <label class="replace-angle">Replace<input type="file" accept="video/*" onchange={(event) => { void assignAngle(i, event.currentTarget.files?.[0] ?? null); event.currentTarget.value = ''; }} /></label>

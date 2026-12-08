@@ -8,7 +8,7 @@
 
   type ChatMessage = { role: 'user' | 'assistant'; content: string; at: number };
   type MiaUser = { id: string; email: string };
-  const apiBase = (import.meta.env.VITE_RZ_AGENT_URL || 'https://rz-ai.safenestt.com').replace(/\/$/, '');
+  const apiBase = (import.meta.env.VITE_RZ_AGENT_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173' : 'https://rz-ai.safenestt.com')).replace(/\/$/, '');
   let email = $state('');
   let password = $state('');
   let user = $state<MiaUser | null>(null);

@@ -6,7 +6,7 @@
   import { filmstripFrames } from '#lib/media/thumbnails.ts';
   import type { MediaItem } from '#lib/project/types.ts';
 
-  const apiBase = (import.meta.env.VITE_RZ_AGENT_URL || 'https://rz-ai.safenestt.com').replace(/\/$/, '');
+  const apiBase = (import.meta.env.VITE_RZ_AGENT_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173' : 'https://rz-ai.safenestt.com')).replace(/\/$/, '');
 
   let { onClose, onUseAnalysis }: { onClose: () => void; onUseAnalysis: (analysis: string) => void } = $props();
   type Candidate = { key: string; mediaId: string; mediaName: string; clipName: string; sequenceTime: number; sourceTime: number };
@@ -18,7 +18,8 @@
   let maxFrames = $state('12');
   let progress = $state('');
   let copied = $state(false);
-  let visionStatus = $state<{ configured: boolean; provider: string; model: string | null } | null>(null);
+  let visionStatus = $state<{ configured: boolean; provider: string | null; model: string | null; reason?: string | null } | null>(null);
+  let visionStatusError = $state('');
   let showApproval = $state(false);
   let analyzing = $state(false);
   let analysis = $state('');
@@ -123,8 +124,10 @@
       const response = await fetch(new URL('/v1/studio/vision/status', apiBase), { credentials: 'include' });
       if (!response.ok) throw new Error('Vision service status unavailable.');
       visionStatus = await response.json();
+      visionStatusError = '';
     } catch {
-      visionStatus = { configured: false, provider: 'OpenRouter', model: null };
+      visionStatus = { configured: false, provider: null, model: null };
+      visionStatusError = 'Could not check the vision service. Sign in to RZ Agent and try again.';
     }
   }
 
@@ -140,6 +143,7 @@
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          approved: true,
           instruction: 'Analyze these selected frames for visible scenes, shot composition, continuity, visual quality, and useful editing opportunities. Identify the timestamps when making observations.',
           frames: selected.map((frame) => ({
             timestamp_seconds: frame.sequenceTime,
@@ -198,8 +202,8 @@
       {/each}
     </div>
     <div class="next-step">
-      <strong>Ready for visual review</strong>
-      <p>These frames are selected locally. A vision provider has not been connected, so there is no send action yet. Your approval will be required before any future provider receives image data.</p>
+      <strong>{visionStatus?.configured ? 'Frames ready for analysis' : 'Frames selected — analysis not connected'}</strong>
+      <p>Your selected stills are ready on this device. {visionStatus?.configured ? 'MIA can analyze up to 8 still frames after you approve sending them.' : 'The RZ Agent vision service is not configured yet. No images have been uploaded.'}</p>
       <div class="analysis-actions">
         <button disabled={!frames.some((frame) => frame.selected) || frames.filter((frame) => frame.selected).length > 8 || !visionStatus?.configured} onclick={() => showApproval = true}><Icon name="eye" size={13} />Analyze selected with MIA</button>
         <button class="copy" disabled={!frames.some((frame) => frame.selected)} onclick={copyReviewSummary}><Icon name="copy" size={13} />{copied ? 'Summary copied' : 'Copy timestamps'}</button>
@@ -208,7 +212,7 @@
         <p class="provider-note">Select no more than 8 frames for a single cloud analysis request.</p>
       {/if}
       {#if !visionStatus?.configured}
-        <p class="provider-note">Cloud visual analysis is not configured on RZ Agent yet. No frames have been sent. The server needs an approved OPENROUTER_VISION_MODEL setting.</p>
+        <p class="provider-note">{visionStatusError || visionStatus?.reason || 'RZ Agent needs an approved vision model, ZDR enabled, and provider fallbacks disabled before analysis can be enabled.'}</p>
       {/if}
       {#if showApproval}
         <div class="approval">
