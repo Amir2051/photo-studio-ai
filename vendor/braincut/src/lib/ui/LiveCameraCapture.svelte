@@ -171,7 +171,7 @@
 
 
   async function createPhoneRoom() {
-    if (phoneRoomBusy || phoneRoomSocket || recording) return;
+    if (phoneRoomBusy || phoneRoomSocket || phoneRoomCode || recording) return;
     phoneRoomBusy = true;
     phoneRoomStatus = 'Opening a secure phone camera room…';
     phoneQrCode = '';
