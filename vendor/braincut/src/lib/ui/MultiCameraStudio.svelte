@@ -87,7 +87,9 @@
     peers: new Map(), pendingCandidates: new Map(), sourcePending: new Set(),
     guests: [], statsTimer: null,
   });
-  let productionRooms = $state<ProductionRoom[]>([1, 2, 3, 4].map(initialRoom));
+  // Room records contain browser-native objects (WebSocket, timers, Maps, RTCPeerConnection).
+  // Keep them raw; every UI-visible room change goes through patchRoom() and replaces the array.
+  let productionRooms = $state.raw<ProductionRoom[]>([1, 2, 3, 4].map(initialRoom));
   const roomFor = (slot: number) => productionRooms.find((room) => room.slot === slot)!;
   function patchRoom(slot: number, patch: Partial<ProductionRoom>) {
     productionRooms = productionRooms.map((room) => room.slot === slot ? { ...room, ...patch } : room);
