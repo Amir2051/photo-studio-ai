@@ -11,12 +11,14 @@
     onimport,
     onsave,
     onexport,
-    onopen
+    onopen,
+    onconnectphone
   }: {
     onimport: () => void;
     onsave: () => void;
     onexport: () => void;
     onopen: () => void;
+    onconnectphone: () => void;
   } = $props();
 
   const workspaces: { id: Workspace; label: string }[] = [
@@ -82,6 +84,10 @@
   </div>
 
   <div class="topbar-actions">
+    <button class="phone-connect-btn" onclick={onconnectphone} title="Connect a phone as a wireless camera and generate its QR code" aria-label="Connect phone camera">
+      <Icon name="camera" size={15} />
+      <span>Connect phone</span>
+    </button>
     <button class="action-btn" onclick={onopen} title="Open a project file (Ctrl+O)">
       <Icon name="folder" size={14} />
       <span>Open</span>
@@ -278,6 +284,34 @@
     justify-content: flex-end;
   }
 
+  .phone-connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 7px 12px;
+    border: 1px solid rgba(74, 222, 128, 0.62);
+    border-radius: 8px;
+    background: linear-gradient(135deg, #166534, #15803d);
+    color: #f0fdf4;
+    font-size: 11.5px;
+    font-weight: 750;
+    letter-spacing: 0.01em;
+    box-shadow: 0 2px 10px rgba(22, 163, 74, 0.2);
+    white-space: nowrap;
+  }
+
+  .phone-connect-btn:hover {
+    background: linear-gradient(135deg, #15803d, #16a34a);
+    color: #ffffff;
+  }
+
+  .phone-connect-btn:focus-visible {
+    outline: 2px solid #86efac;
+    outline-offset: 2px;
+  }
+
   .action-btn {
     display: flex;
     align-items: center;
@@ -341,6 +375,12 @@
   }
 
   @media (max-width: 600px) {
+    .phone-connect-btn {
+      padding: 7px 8px;
+      gap: 4px;
+      font-size: 10px;
+    }
+
     .logo-text {
       display: none;
     }
