@@ -42,6 +42,15 @@ describe('guest room signaling', () => {
     expect((await nextMessage(guests[0], 'offer')).sdp).toBe('v=0\r\n');
     guests[1].send(JSON.stringify({ type: 'answer', sdp: 'v=0\r\n' }));
     expect((await nextMessage(host, 'answer')).guestId).toBe(second.guestId);
+
+    const hostCandidate = { candidate: 'candidate:1 1 UDP 2122252543 192.168.1.10 54321 typ host', sdpMid: '0', sdpMLineIndex: 0 };
+    host.send(JSON.stringify({ type: 'candidate', guestId: first.guestId, candidate: hostCandidate }));
+    expect((await nextMessage(guests[0], 'candidate')).candidate).toEqual(hostCandidate);
+    const guestCandidate = { candidate: 'candidate:2 1 UDP 2122252542 192.168.1.11 54322 typ host', sdpMid: '0', sdpMLineIndex: 0 };
+    guests[1].send(JSON.stringify({ type: 'candidate', candidate: guestCandidate }));
+    const relayedCandidate = await nextMessage(host, 'candidate');
+    expect(relayedCandidate.guestId).toBe(second.guestId);
+    expect(relayedCandidate.candidate).toEqual(guestCandidate);
     guests.forEach(socket => socket.close()); host.close();
   });
 
