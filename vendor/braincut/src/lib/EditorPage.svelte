@@ -261,6 +261,13 @@
       if (!current || onboardingPrompted) return;
       onboardingPrompted = true;
       try {
+        if (phonePairingRequested) {
+          // The phone-camera shortcut is an intentional, task-specific entry
+          // point. Do not cover its freshly generated QR invitation with the
+          // unrelated first-edit tour; the guide remains available from the top bar.
+          localStorage.setItem('minu-studio-onboarding-v1-complete', 'true');
+          return;
+        }
         if (localStorage.getItem('minu-studio-onboarding-v1-complete') !== 'true') {
           // NewProjectDialog closes itself after loadProject; defer opening the
           // tour until that close has completed so the tour is not swallowed.
