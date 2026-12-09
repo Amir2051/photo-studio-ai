@@ -22,6 +22,13 @@ const equalSecret = (a, b) => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
+const validIceCandidate = candidate => candidate === null || (
+  candidate && typeof candidate === 'object' && !Array.isArray(candidate) &&
+  typeof candidate.candidate === 'string' && candidate.candidate.length <= 8192 &&
+  (candidate.sdpMid == null || (typeof candidate.sdpMid === 'string' && candidate.sdpMid.length <= 256)) &&
+  (candidate.sdpMLineIndex == null || (Number.isInteger(candidate.sdpMLineIndex) && candidate.sdpMLineIndex >= 0 && candidate.sdpMLineIndex <= 255)) &&
+  (candidate.usernameFragment == null || (typeof candidate.usernameFragment === 'string' && candidate.usernameFragment.length <= 256))
+);
 const roomCode = () => randomBytes(5).toString('hex').toUpperCase();
 
 export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now = Date.now, maxRooms = MAX_ROOMS, maxGuests = MAX_GUESTS, allowedOrigins = [], turnUrls = [], turnSharedSecret = '', turnCredentialTtlSeconds = 3600 } = {}) {
@@ -94,18 +101,21 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
         if (ws.role === 'host' && msg.type === 'invite-guests') {
           if (current.guestToken) return send(ws, { type: 'guest-invite', guestToken: current.guestToken, guestUrlPath: '/guest.html', roomCode: current.code });
           current.guestToken = randomToken(); send(ws, { type: 'guest-invite', guestToken: current.guestToken, guestUrlPath: '/guest.html', roomCode: current.code });
-        } else if (ws.role === 'host' && ['offer', 'host-control'].includes(msg.type)) {
+        } else if (ws.role === 'host' && ['offer', 'candidate', 'host-control'].includes(msg.type)) {
           const target = current.guests.get(msg.guestId); if (!target) return send(ws, { type: 'error', message: 'Guest is no longer connected.' });
           if (msg.type === 'offer' && typeof msg.sdp === 'string' && msg.sdp.length < MAX_SIGNAL_BYTES) send(target, { type: 'offer', sdp: msg.sdp });
+          else if (msg.type === 'candidate' && validIceCandidate(msg.candidate)) send(target, { type: 'candidate', candidate: msg.candidate });
           else if (msg.type === 'host-control' && ['mute-audio', 'enable-audio', 'disable-video', 'enable-video', 'kick'].includes(msg.action)) {
             send(target, { type: 'host-control', action: msg.action }); if (msg.action === 'kick') { current.guests.delete(msg.guestId); target.close(1000, 'Removed by host'); send(ws, { type: 'guest-left', guestId: msg.guestId }); }
-          }
+          } else send(ws, { type: 'error', message: 'Invalid host signaling payload.' });
         } else if (ws.role === 'guest' && msg.type === 'leave') {
           if (current.guests.get(ws.guestId) === ws) { current.guests.delete(ws.guestId); send(current.host, { type: 'guest-left', guestId: ws.guestId }); }
           ws.close(1000, 'Guest left');
-        } else if (ws.role === 'guest' && ['answer', 'guest-status'].includes(msg.type)) {
+        } else if (ws.role === 'guest' && ['answer', 'candidate', 'guest-status'].includes(msg.type)) {
           if (msg.type === 'answer' && typeof msg.sdp === 'string' && msg.sdp.length < MAX_SIGNAL_BYTES) send(current.host, { type: 'answer', guestId: ws.guestId, sdp: msg.sdp });
+          else if (msg.type === 'candidate' && validIceCandidate(msg.candidate)) send(current.host, { type: 'candidate', guestId: ws.guestId, candidate: msg.candidate });
           else if (msg.type === 'guest-status' && ['camera-on', 'camera-off', 'mic-on', 'mic-off'].includes(msg.status)) send(current.host, { type: 'guest-status', guestId: ws.guestId, status: msg.status });
+          else send(ws, { type: 'error', message: 'Invalid guest signaling payload.' });
         } else send(ws, { type: 'error', message: 'Signaling action is not allowed.' });
       });
       ws.on('close', () => {

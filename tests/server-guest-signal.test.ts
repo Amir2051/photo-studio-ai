@@ -42,6 +42,19 @@ describe('guest room signaling', () => {
     expect((await nextMessage(guests[0], 'offer')).sdp).toBe('v=0\r\n');
     guests[1].send(JSON.stringify({ type: 'answer', sdp: 'v=0\r\n' }));
     expect((await nextMessage(host, 'answer')).guestId).toBe(second.guestId);
+    const candidate = { candidate: 'candidate:1 1 UDP 2122260223 192.0.2.1 54400 typ host', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: 'unit-test' };
+    host.send(JSON.stringify({ type: 'candidate', guestId: first.guestId, candidate }));
+    expect((await nextMessage(guests[0], 'candidate')).candidate).toEqual(candidate);
+    host.send(JSON.stringify({ type: 'candidate', guestId: first.guestId, candidate: null }));
+    expect((await nextMessage(guests[0], 'candidate')).candidate).toBeNull();
+    guests[1].send(JSON.stringify({ type: 'candidate', candidate }));
+    const relayedCandidate = await nextMessage(host, 'candidate');
+    expect(relayedCandidate.guestId).toBe(second.guestId);
+    expect(relayedCandidate.candidate).toEqual(candidate);
+    host.send(JSON.stringify({ type: 'candidate', guestId: first.guestId, candidate: { candidate: 'x'.repeat(9000) } }));
+    expect((await nextMessage(host, 'error')).message).toMatch(/invalid host signaling payload/i);
+    guests[0].send(JSON.stringify({ type: 'candidate', candidate: { candidate: 'x'.repeat(9000) } }));
+    expect((await nextMessage(guests[0], 'error')).message).toMatch(/invalid guest signaling payload/i);
     guests.forEach(socket => socket.close()); host.close();
   });
 
