@@ -19,8 +19,6 @@
     autoStartPhone?: boolean;
     onPhonePairingStarted?: () => void;
   } = $props();
-  let autoStartPhoneHandled = false;
-
   let videoElement = $state<HTMLVideoElement | null>(null);
   let cameras = $state<MediaDeviceInfo[]>([]);
   let microphones = $state<MediaDeviceInfo[]>([]);
@@ -68,11 +66,14 @@
   onMount(() => {
     void refreshDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
-    if (autoStartPhone && !autoStartPhoneHandled) {
-      autoStartPhoneHandled = true;
-      onPhonePairingStarted();
-      void createPhoneRoom();
-    }
+  });
+
+  // The persistent editor toolbar can request a phone connection even when
+  // this camera panel is already mounted. React to the prop, not only onMount.
+  $effect(() => {
+    if (!autoStartPhone) return;
+    onPhonePairingStarted();
+    void createPhoneRoom();
   });
 
   function releaseCamera() {

@@ -309,7 +309,8 @@
     onimport={importFootage}
     onsave={() => void saveProject()}
     onopen={() => void openProjectFile()}
-    onexport={() => dialog.set({ kind: 'export' })} />
+    onexport={() => dialog.set({ kind: 'export' })}
+    onconnectphone={openPhoneCameraFromWelcome} />
 
   {#if $project}
     <main
