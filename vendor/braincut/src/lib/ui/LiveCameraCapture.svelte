@@ -37,7 +37,9 @@
   let disposed = false;
   const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
   let phoneRoomCode = $state('');
+  let phoneHostToken = '';
   let phoneGuestToken = '';
+  const PHONE_SESSION_STORAGE_KEY = 'minu-studio-phone-camera-session-v1';
   let phoneInviteUrl = $state('');
   let phoneQrCode = $state('');
   let phoneRoomStatus = $state('No phone connected');
@@ -66,6 +68,7 @@
   onMount(() => {
     void refreshDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    void restorePhoneSession();
   });
 
   // The persistent editor toolbar can request a phone connection even when
@@ -122,11 +125,36 @@
       recorder.onstop = null;
       recorder.stop();
     }
-    closePhoneRoom(false);
+    closePhoneRoom(false, false, false);
     releaseCamera();
   });
 
   function phoneRoomSocketUrl() { return `${phoneSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; }
+
+  function persistPhoneSession() {
+    if (!phoneRoomCode || !phoneHostToken || !phoneGuestToken) return;
+    try { localStorage.setItem(PHONE_SESSION_STORAGE_KEY, JSON.stringify({ roomCode: phoneRoomCode, hostToken: phoneHostToken, guestToken: phoneGuestToken })); } catch { /* storage is optional */ }
+  }
+
+  function clearPersistedPhoneSession() {
+    try { localStorage.removeItem(PHONE_SESSION_STORAGE_KEY); } catch { /* storage is optional */ }
+  }
+
+  async function restorePhoneSession() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PHONE_SESSION_STORAGE_KEY) || 'null');
+      if (!saved || typeof saved.roomCode !== 'string' || typeof saved.hostToken !== 'string' || typeof saved.guestToken !== 'string') return;
+      phoneRoomCode = saved.roomCode;
+      phoneHostToken = saved.hostToken;
+      phoneGuestToken = saved.guestToken;
+      await updatePhoneInviteQr();
+      phoneRoomStatus = 'Restoring your saved phone connection…';
+      connectPhoneRoomSocket(phoneRoomCode, phoneHostToken);
+    } catch {
+      clearPersistedPhoneSession();
+      phoneRoomStatus = 'The saved phone session could not be restored. Generate a new QR code.';
+    }
+  }
 
   function buildPhoneInviteUrl(): string {
     const editorRoot = new URL(resolve('/'), location.origin);
@@ -166,7 +194,19 @@
       }
 
       phoneRoomCode = payload.roomCode;
-      const socket = new WebSocket(`${phoneRoomSocketUrl()}?room=${encodeURIComponent(payload.roomCode)}&role=host&token=${encodeURIComponent(payload.hostToken)}`);
+      phoneHostToken = payload.hostToken;
+      connectPhoneRoomSocket(phoneRoomCode, phoneHostToken);
+    } catch (error) {
+      closePhoneRoom(false);
+      phoneRoomStatus = error instanceof Error ? error.message : 'Could not create a phone camera room. Try again.';
+    } finally {
+      phoneRoomBusy = false;
+    }
+  }
+
+  function connectPhoneRoomSocket(roomCode: string, hostToken: string) {
+      if (phoneRoomSocket || !roomCode || !hostToken) return;
+      const socket = new WebSocket(`${phoneRoomSocketUrl()}?room=${encodeURIComponent(roomCode)}&role=host&token=${encodeURIComponent(hostToken)}`);
       phoneRoomSocket = socket;
       phoneRoomSocketTimer = window.setTimeout(() => {
         if (socket.readyState !== WebSocket.OPEN) {
@@ -194,6 +234,7 @@
           }
           phoneGuestToken = signal.guestToken;
           await updatePhoneInviteQr();
+          persistPhoneSession();
           if (phoneQrCode) phoneRoomStatus = 'Ready · scan this QR code with your phone';
         } else if (signal.type === 'guest-joined') {
           const guestId = String(signal.guestId ?? '');
@@ -242,26 +283,20 @@
         if (!disposed && phoneRoomCode && !phoneQrCode) {
           phoneRoomStatus = 'The room closed before its QR invitation was ready. Generate a new QR code to retry.';
         } else if (!disposed && phoneRoomCode && !connected) {
-          phoneRoomStatus = 'Phone room disconnected · generate a new QR code to retry';
+          phoneRoomStatus = 'Phone room disconnected · reconnecting is available while this session remains saved';
         }
       };
-    } catch (error) {
-      closePhoneRoom(false);
-      phoneRoomStatus = error instanceof Error ? error.message : 'Could not create a phone camera room. Try again.';
-    } finally {
-      phoneRoomBusy = false;
-    }
   }
 
   function regeneratePhoneRoom() {
     if (recording || phoneRoomBusy) return;
-    closePhoneRoom(false);
+    closePhoneRoom(false, true);
     if (phoneCameraActive) releaseCamera();
     void createPhoneRoom();
   }
 
   function closePhoneConnection() {
-    closePhoneRoom();
+    closePhoneRoom(true, true);
     if (phoneCameraActive) releaseCamera();
   }
 
@@ -296,12 +331,14 @@
     catch (error) { phoneRoomStatus = error instanceof Error ? error.message : 'Could not connect to phone camera.'; }
   }
 
-  function closePhoneRoom(showStatus = true) {
+  function closePhoneRoom(showStatus = true, closeRemote = false, clearSaved = true) {
+    if (closeRemote && phoneRoomSocket?.readyState === WebSocket.OPEN) phoneRoomSocket.send(JSON.stringify({ type: 'close-room' }));
     phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = [];
     if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
     phoneRoomSocketTimer = null;
     if (phoneRoomSocket) { phoneRoomSocket.onclose = null; phoneRoomSocket.close(); phoneRoomSocket = null; }
-    phoneRoomCode = ''; phoneGuestToken = ''; phoneInviteUrl = ''; phoneQrCode = '';
+    phoneRoomCode = ''; phoneHostToken = ''; phoneGuestToken = ''; phoneInviteUrl = ''; phoneQrCode = '';
+    if (clearSaved) clearPersistedPhoneSession();
     if (showStatus) phoneRoomStatus = 'Phone camera room closed';
   }
 
@@ -462,7 +499,7 @@
 
   function disconnect() {
     if (recording) stopRecording();
-    closePhoneRoom(false);
+    closePhoneRoom(false, true);
     releaseCamera();
     message = 'Camera disconnected. Any completed recording remains in the project.';
   }
