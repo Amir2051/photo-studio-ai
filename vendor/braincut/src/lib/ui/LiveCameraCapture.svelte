@@ -47,6 +47,8 @@
   let phoneCameraActive = $state(false);
   let phoneIceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
   let phoneRoomSocketTimer: number | null = null;
+  let phoneRoomReconnectTimer: number | null = null;
+  let phoneRoomReconnectAttempt = 0;
   let phoneRoomSocket: WebSocket | null = null;
   let phonePeer: RTCPeerConnection | null = null;
   let phoneGuestId = '';
@@ -130,6 +132,16 @@
   });
 
   function phoneRoomSocketUrl() { return `${phoneSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; }
+
+  function schedulePhoneRoomReconnect() {
+    if (disposed || !phoneRoomCode || !phoneHostToken || phoneRoomReconnectTimer) return;
+    const delay = Math.min(15_000, 1_000 * 2 ** phoneRoomReconnectAttempt++);
+    phoneRoomStatus = `Phone room disconnected · reconnecting in ${Math.ceil(delay / 1_000)}s…`;
+    phoneRoomReconnectTimer = window.setTimeout(() => {
+      phoneRoomReconnectTimer = null;
+      if (!disposed && phoneRoomCode && phoneHostToken && !phoneRoomSocket) connectPhoneRoomSocket(phoneRoomCode, phoneHostToken);
+    }, delay);
+  }
 
   function persistPhoneSession() {
     if (!phoneRoomCode || !phoneHostToken || !phoneGuestToken) return;
@@ -216,7 +228,10 @@
       }, 15_000);
       socket.onopen = () => {
         if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
+        if (phoneRoomReconnectTimer) clearTimeout(phoneRoomReconnectTimer);
         phoneRoomSocketTimer = null;
+        phoneRoomReconnectTimer = null;
+        phoneRoomReconnectAttempt = 0;
         phoneRoomStatus = 'Secure room connected · preparing your private QR invitation…';
       };
       socket.onmessage = async (event) => {
@@ -239,11 +254,12 @@
         } else if (signal.type === 'guest-joined') {
           const guestId = String(signal.guestId ?? '');
           if (!guestId) return;
-          if (phonePeer) socket.send(JSON.stringify({ type: 'host-control', guestId, action: 'kick' }));
-          else {
-            phoneGuestId = guestId;
-            await connectPhoneGuest(guestId, phoneIceServers);
-          }
+          if (phonePeer && phoneGuestId === guestId && phonePeer.connectionState === 'connected') return;
+          phonePeer?.close();
+          phonePeer = null;
+          phoneGuestId = guestId;
+          pendingPhoneCandidates = [];
+          await connectPhoneGuest(guestId, phoneIceServers);
         } else if (signal.type === 'answer' && phonePeer && signal.guestId === phoneGuestId) {
           try {
             await phonePeer.setRemoteDescription({ type: 'answer', sdp: String(signal.sdp ?? '') });
@@ -266,7 +282,8 @@
         } else if (signal.type === 'guest-status' && signal.guestId === phoneGuestId) {
           phoneRoomStatus = `Phone ${String(signal.status).replaceAll('-', ' ')}`;
         } else if (signal.type === 'error') {
-          phoneRoomStatus = String(signal.message || 'The signaling service reported an error. Generate a new QR code.');
+          phoneRoomStatus = String(signal.message || 'The signaling service reported an error.');
+          if (/Room not found|expired|Invalid host credentials/i.test(phoneRoomStatus)) closePhoneRoom(false, false, true);
         } else if (signal.type === 'room-closed') {
           closePhoneRoom(false);
           if (phoneCameraActive) releaseCamera();
@@ -280,11 +297,7 @@
         if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
         phoneRoomSocketTimer = null;
         if (phoneRoomSocket === socket) phoneRoomSocket = null;
-        if (!disposed && phoneRoomCode && !phoneQrCode) {
-          phoneRoomStatus = 'The room closed before its QR invitation was ready. Generate a new QR code to retry.';
-        } else if (!disposed && phoneRoomCode && !connected) {
-          phoneRoomStatus = 'Phone room disconnected · reconnecting is available while this session remains saved';
-        }
+        if (!disposed && phoneRoomCode && phoneHostToken) schedulePhoneRoomReconnect();
       };
   }
 
@@ -333,6 +346,9 @@
 
   function closePhoneRoom(showStatus = true, closeRemote = false, clearSaved = true) {
     if (closeRemote && phoneRoomSocket?.readyState === WebSocket.OPEN) phoneRoomSocket.send(JSON.stringify({ type: 'close-room' }));
+    if (phoneRoomReconnectTimer) clearTimeout(phoneRoomReconnectTimer);
+    phoneRoomReconnectTimer = null;
+    phoneRoomReconnectAttempt = 0;
     phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = [];
     if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
     phoneRoomSocketTimer = null;

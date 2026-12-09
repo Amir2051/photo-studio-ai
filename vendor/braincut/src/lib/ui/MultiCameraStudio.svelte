@@ -69,6 +69,8 @@
   let guestQrCode = $state('');
   let roomStatus = $state('No production room open');
   let roomBusy = $state(false);
+  let roomReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let roomReconnectAttempt = 0;
   let roomIceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
   const PRODUCTION_PHONE_SESSION_KEY = 'minu-studio-production-phone-camera-session-v1';
 
@@ -325,6 +327,15 @@
   }
   const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
   function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/guest-signal/ws`; }
+  function scheduleProductionRoomReconnect() {
+    if (disposed || !roomCode || !roomHostToken || roomReconnectTimer) return;
+    const delay = Math.min(15_000, 1_000 * 2 ** roomReconnectAttempt++);
+    roomStatus = `Production room disconnected · reconnecting in ${Math.ceil(delay / 1_000)}s…`;
+    roomReconnectTimer = setTimeout(() => {
+      roomReconnectTimer = null;
+      if (!disposed && roomCode && roomHostToken && !roomSocket) void createProductionRoom({ roomCode, hostToken: roomHostToken, guestToken });
+    }, delay);
+  }
   async function createProductionRoom(saved?: { roomCode: string; hostToken: string; guestToken?: string }) {
     if (roomBusy || roomSocket) return; roomBusy = true;
     try {
@@ -358,6 +369,9 @@
       roomSocket = socket;
 
       socket.onopen = () => {
+        if (roomReconnectTimer) clearTimeout(roomReconnectTimer);
+        roomReconnectTimer = null;
+        roomReconnectAttempt = 0;
         roomStatus = 'Room signaling connected · waiting for host authorization';
 
         if (guestStatsTimer) clearInterval(guestStatsTimer);
@@ -415,8 +429,8 @@
       socket.onclose = () => {
         if (roomSocket === socket) {
           roomSocket = null;
-
-          if (!disposed) roomStatus = 'Room signaling disconnected';
+          for (const id of [...guestPeers.keys()]) removeRoomGuest(id);
+          if (!disposed && roomCode && roomHostToken) scheduleProductionRoomReconnect();
         }
       };
     } catch(e) {
@@ -583,6 +597,9 @@
 
   function closeRoom(showStatus = true, closeRemote = true, clearSaved = true) {
     if (guestStatsTimer) clearInterval(guestStatsTimer);
+    if (roomReconnectTimer) clearTimeout(roomReconnectTimer);
+    roomReconnectTimer = null;
+    roomReconnectAttempt = 0;
 
     guestStatsTimer = null;
 
