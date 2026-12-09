@@ -392,8 +392,8 @@
   </div>
   <div class="actions">
     {#if !connected}
-      <button class="connect" onclick={connectCamera} disabled={!!phoneRoomCode || phoneRoomBusy}>Connect camera</button>
-      <button class="pair-phone" onclick={createPhoneRoom} disabled={phoneRoomBusy || !!phoneRoomCode}>Connect phone wirelessly</button>
+      <button class="connect" onclick={connectCamera} disabled={!!phoneRoomCode || phoneRoomBusy}>Use this computer’s camera</button>
+      <button class="pair-phone" onclick={createPhoneRoom} disabled={phoneRoomBusy || !!phoneRoomCode}>{phoneRoomBusy ? 'Preparing phone link…' : '＋ Use a phone camera'}</button>
     {:else}
       {#if recording}
         <button class="stop" onclick={stopRecording}>■ Stop & add to timeline</button>
@@ -403,7 +403,17 @@
       <button class="disconnect" onclick={disconnect} disabled={recording}>Disconnect</button>
     {/if}
   </div>
-  {#if phoneRoomCode}<div class="phone-pairing"><div><strong>WIRELESS PHONE CAMERA</strong><small>{phoneRoomStatus}</small></div>{#if phoneQrCode}<img src={phoneQrCode} alt="Scan to connect an iPhone or Android phone"/><small>Scan with your phone camera · allow camera and microphone</small>{/if}<div class="phone-pair-actions"><button onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy private link</button><button onclick={()=>{closePhoneRoom();releaseCamera();message='Phone camera disconnected.'}}>Close phone room</button></div></div>{/if}
+  {#if phoneRoomCode}
+    <div class="phone-pairing" aria-live="polite">
+      <div class="phone-pair-heading"><div><span class="eyebrow">WIRELESS CAMERA SETUP</span><strong>Connect your iPhone or Android</strong><small>{phoneRoomStatus}</small></div><span class:phone-live={connected} class="phone-state"><i></i>{connected ? 'PHONE LIVE' : 'WAITING'}</span></div>
+      <div class="phone-pair-content">
+        {#if phoneQrCode}<img src={phoneQrCode} alt="Private QR invitation to connect your phone camera"/>{:else}<div class="qr-pending">Preparing QR…</div>{/if}
+        <ol class="phone-steps"><li><b>Open your phone camera</b><small>Point it at this QR code and tap the link.</small></li><li><b>Allow camera and microphone</b><small>Keep the phone page open while recording.</small></li><li><b>Start recording here</b><small>Your phone feed will appear in this preview and can be added to the timeline.</small></li></ol>
+      </div>
+      <div class="phone-pair-actions"><button class="copy-invite" onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy phone invite link</button><button onclick={()=>{closePhoneRoom();releaseCamera();message='Phone camera disconnected.'}}>Close phone connection</button></div>
+      <small class="privacy-note">Private invitation · encrypted WebRTC media · no app installation required</small>
+    </div>
+  {/if}
   <p role="status">{message}</p>
 </section>
 
@@ -431,13 +441,28 @@
   .refresh, .disconnect { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
   .connect { background: var(--accent); color: #111; }
   .pair-phone { background: #245c86; color: white; }
-  .phone-pairing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); }
-  .phone-pairing>div:first-child { display: grid; gap: 4px; min-width: 150px; }
-  .phone-pairing strong { font-size: 10px; }
-  .phone-pairing small { color: var(--text-muted); font-size: 10px; }
-  .phone-pairing img { width: 128px; height: 128px; padding: 4px; background: white; border-radius: 4px; }
-  .phone-pair-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .phone-pair-actions button { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); }
+  .phone-pairing { display: grid; gap: 14px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border)); border-radius: 10px; background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)), var(--bg-elevated) 55%); }
+  .phone-pair-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .phone-pair-heading>div { display: grid; gap: 4px; }
+  .phone-pair-heading strong { font-size: 13px; color: var(--text-primary); }
+  .phone-pair-heading small, .phone-pairing small { color: var(--text-muted); font-size: 11px; line-height: 1.45; }
+  .eyebrow { color: var(--accent); font: 9px var(--font-editor); letter-spacing: .12em; }
+  .phone-state { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 9px; color: var(--text-muted); font: 9px var(--font-editor); white-space: nowrap; }
+  .phone-state i { width: 7px; height: 7px; border-radius: 50%; background: #eab308; }
+  .phone-state.phone-live { color: #16a34a; border-color: #16a34a55; }
+  .phone-state.phone-live i { background: #22c55e; }
+  .phone-pair-content { display: flex; align-items: center; gap: 16px; }
+  .phone-pairing img, .qr-pending { flex: 0 0 144px; width: 144px; height: 144px; padding: 7px; object-fit: contain; background: white; border-radius: 8px; }
+  .qr-pending { display: grid; place-items: center; color: #475569; font-size: 11px; }
+  .phone-steps { display: grid; gap: 10px; margin: 0; padding-left: 22px; color: var(--text-primary); }
+  .phone-steps li { padding-left: 3px; font-size: 11px; }
+  .phone-steps b { display: block; font-weight: 650; }
+  .phone-steps small { display: block; margin-top: 2px; }
+  .phone-pair-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .phone-pair-actions button { min-height: 38px; padding: 8px 12px; border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); font-size: 11px; }
+  .phone-pair-actions .copy-invite { background: var(--accent); color: #10151c; border-color: transparent; font-weight: 700; }
+  .phone-pairing .privacy-note { font-size: 10px; }
+  @media (max-width: 520px) { .phone-pair-content { align-items: flex-start; flex-direction: column; } .phone-pairing img, .qr-pending { align-self: center; } .phone-pair-actions { display: grid; grid-template-columns: 1fr; } .phone-pair-actions button { width: 100%; } }
   .record { background: #b8323b; color: white; }
   .stop { background: #a62b32; color: white; }
   .camera-capture p { margin: 0; line-height: 1.4; }
