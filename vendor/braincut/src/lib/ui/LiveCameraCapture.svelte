@@ -45,6 +45,9 @@
   let phoneQrCode = $state('');
   let phoneRoomStatus = $state('No phone connected');
   let phoneRoomBusy = $state(false);
+  let phoneCameraActive = $state(false);
+  let phoneIceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+  let phoneRoomSocketTimer: number | null = null;
   let phoneRoomSocket: WebSocket | null = null;
   let phonePeer: RTCPeerConnection | null = null;
   let phoneGuestId = '';
@@ -77,6 +80,7 @@
     stream?.getTracks().forEach((track) => track.stop());
     stream = null;
     connected = false;
+    phoneCameraActive = false;
     if (videoElement) videoElement.srcObject = null;
   }
 
@@ -139,44 +143,126 @@
 
 
   async function createPhoneRoom() {
-    if (phoneRoomBusy || phoneRoomSocket || connected || recording) return;
-    phoneRoomBusy = true; phoneRoomStatus = 'Opening a secure phone camera room…';
+    if (phoneRoomBusy || phoneRoomSocket || recording) return;
+    phoneRoomBusy = true;
+    phoneRoomStatus = 'Opening a secure phone camera room…';
+    phoneQrCode = '';
+    phoneInviteUrl = '';
+    phoneGuestToken = '';
     try {
-      await wakeGuestSignal(`${phoneSignalBase}/health`, { onWaiting: () => { phoneRoomStatus = 'Waking the phone connection service…'; } });
-      const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      await wakeGuestSignal(`${phoneSignalBase}/health`, {
+        onWaiting: () => { phoneRoomStatus = 'Waking the phone connection service…'; },
+      });
+      const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || `Phone room creation failed (HTTP ${response.status}).`);
+      if (typeof payload.roomCode !== 'string' || typeof payload.hostToken !== 'string') {
+        throw new Error('The signaling service returned an incomplete phone invitation. Try again.');
+      }
+
       phoneRoomCode = payload.roomCode;
       const socket = new WebSocket(`${phoneRoomSocketUrl()}?room=${encodeURIComponent(payload.roomCode)}&role=host&token=${encodeURIComponent(payload.hostToken)}`);
       phoneRoomSocket = socket;
-      socket.onopen = () => { phoneRoomStatus = 'Secure room connected · preparing phone invitation…'; };
-      socket.onmessage = async (event) => {
-        const signal = JSON.parse(event.data);
-        if (signal.type === 'host-ready') { socket.send(JSON.stringify({ type: 'invite-guests' })); }
-        else if (signal.type === 'guest-invite') { phoneGuestToken = signal.guestToken; await updatePhoneInviteQr(); phoneRoomStatus = 'Ready · scan the QR code with your phone'; }
-        else if (signal.type === 'guest-joined') {
-          if (phonePeer) socket.send(JSON.stringify({ type: 'host-control', guestId: signal.guestId, action: 'kick' }));
-          else { phoneGuestId = signal.guestId; await connectPhoneGuest(signal.guestId, signal.iceServers); }
+      phoneRoomSocketTimer = window.setTimeout(() => {
+        if (socket.readyState !== WebSocket.OPEN) {
+          phoneRoomStatus = 'The secure connection timed out. Check your network and generate a new QR code.';
+          socket.close();
         }
-        else if (signal.type === 'answer' && phonePeer && signal.guestId === phoneGuestId) {
-          await phonePeer.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
-          for (const candidate of pendingPhoneCandidates) await phonePeer.addIceCandidate(candidate);
-          pendingPhoneCandidates = [];
-          phoneRoomStatus = 'Phone camera connected';
-        }
-        else if (signal.type === 'candidate' && phonePeer && signal.guestId === phoneGuestId) {
-          if (phonePeer.remoteDescription) await phonePeer.addIceCandidate(signal.candidate);
-          else pendingPhoneCandidates.push(signal.candidate);
-        }
-        else if (signal.type === 'guest-left' && signal.guestId === phoneGuestId) { phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = []; releaseCamera(); phoneRoomStatus = 'Phone disconnected · scan again to reconnect'; message = 'Phone camera disconnected. Pair the phone again to continue.'; }
-        else if (signal.type === 'guest-status' && signal.guestId === phoneGuestId) phoneRoomStatus = `Phone ${String(signal.status).replaceAll('-', ' ')}`;
-        else if (signal.type === 'error') phoneRoomStatus = signal.message;
-        else if (signal.type === 'room-closed') { closePhoneRoom(false); releaseCamera(); phoneRoomStatus = 'Phone room closed'; }
+      }, 15_000);
+      socket.onopen = () => {
+        if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
+        phoneRoomSocketTimer = null;
+        phoneRoomStatus = 'Secure room connected · preparing your private QR invitation…';
       };
-      socket.onerror = () => { phoneRoomStatus = 'Could not reach the secure phone signaling service.'; };
-      socket.onclose = () => { if (phoneRoomSocket === socket) phoneRoomSocket = null; if (!disposed && phoneRoomCode) phoneRoomStatus = 'Phone room disconnected'; };
-    } catch (error) { phoneRoomStatus = error instanceof Error ? error.message : 'Could not create a phone camera room.'; phoneRoomCode = ''; }
-    finally { phoneRoomBusy = false; }
+      socket.onmessage = async (event) => {
+        let signal: Record<string, unknown>;
+        try { signal = JSON.parse(String(event.data)) as Record<string, unknown>; }
+        catch { phoneRoomStatus = 'The signaling service sent an unreadable response. Generate a new QR code.'; return; }
+
+        if (signal.type === 'host-ready') {
+          if (Array.isArray(signal.iceServers) && signal.iceServers.length) phoneIceServers = signal.iceServers as RTCIceServer[];
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'invite-guests' }));
+        } else if (signal.type === 'guest-invite') {
+          if (typeof signal.guestToken !== 'string') {
+            phoneRoomStatus = 'The signaling service did not provide an invitation token. Generate a new QR code.';
+            return;
+          }
+          phoneGuestToken = signal.guestToken;
+          await updatePhoneInviteQr();
+          if (phoneQrCode) phoneRoomStatus = 'Ready · scan this QR code with your phone';
+        } else if (signal.type === 'guest-joined') {
+          const guestId = String(signal.guestId ?? '');
+          if (!guestId) return;
+          if (phonePeer) socket.send(JSON.stringify({ type: 'host-control', guestId, action: 'kick' }));
+          else {
+            phoneGuestId = guestId;
+            await connectPhoneGuest(guestId, phoneIceServers);
+          }
+        } else if (signal.type === 'answer' && phonePeer && signal.guestId === phoneGuestId) {
+          try {
+            await phonePeer.setRemoteDescription({ type: 'answer', sdp: String(signal.sdp ?? '') });
+            for (const candidate of pendingPhoneCandidates) await phonePeer.addIceCandidate(candidate);
+            pendingPhoneCandidates = [];
+            phoneRoomStatus = 'Phone camera connected · waiting for live video…';
+          } catch (error) {
+            phoneRoomStatus = error instanceof Error ? `Could not finish phone connection: ${error.message}` : 'Could not finish the phone connection.';
+          }
+        } else if (signal.type === 'candidate' && phonePeer && signal.guestId === phoneGuestId) {
+          try {
+            if (phonePeer.remoteDescription) await phonePeer.addIceCandidate(signal.candidate as RTCIceCandidateInit | null);
+            else pendingPhoneCandidates.push(signal.candidate as RTCIceCandidateInit | null);
+          } catch { phoneRoomStatus = 'A network route could not be applied. The phone may need a TURN relay.'; }
+        } else if (signal.type === 'guest-left' && signal.guestId === phoneGuestId) {
+          phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = [];
+          if (phoneCameraActive) releaseCamera();
+          phoneRoomStatus = 'Phone disconnected · scan the QR code to reconnect';
+          message = 'Phone camera disconnected. Scan the invitation again to reconnect.';
+        } else if (signal.type === 'guest-status' && signal.guestId === phoneGuestId) {
+          phoneRoomStatus = `Phone ${String(signal.status).replaceAll('-', ' ')}`;
+        } else if (signal.type === 'error') {
+          phoneRoomStatus = String(signal.message || 'The signaling service reported an error. Generate a new QR code.');
+        } else if (signal.type === 'room-closed') {
+          closePhoneRoom(false);
+          if (phoneCameraActive) releaseCamera();
+          phoneRoomStatus = 'Phone room closed · generate a new QR code to reconnect';
+        }
+      };
+      socket.onerror = () => {
+        phoneRoomStatus = 'Could not reach the secure phone signaling service. Check the network and try again.';
+      };
+      socket.onclose = () => {
+        if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
+        phoneRoomSocketTimer = null;
+        if (phoneRoomSocket === socket) phoneRoomSocket = null;
+        if (!disposed && phoneRoomCode && !phoneQrCode) {
+          phoneRoomStatus = 'The room closed before its QR invitation was ready. Generate a new QR code to retry.';
+        } else if (!disposed && phoneRoomCode && !connected) {
+          phoneRoomStatus = 'Phone room disconnected · generate a new QR code to retry';
+        }
+      };
+    } catch (error) {
+      closePhoneRoom(false);
+      phoneRoomStatus = error instanceof Error ? error.message : 'Could not create a phone camera room. Try again.';
+    } finally {
+      phoneRoomBusy = false;
+    }
+  }
+
+  function regeneratePhoneRoom() {
+    if (recording || phoneRoomBusy) return;
+    closePhoneRoom(false);
+    if (phoneCameraActive) releaseCamera();
+    void createPhoneRoom();
+  }
+
+  function closePhoneConnection() {
+    closePhoneRoom();
+    if (phoneCameraActive) releaseCamera();
   }
 
   async function connectPhoneGuest(guestId: string, iceServers?: RTCIceServer[]) {
@@ -189,7 +275,9 @@
     pc.ontrack = async (event) => {
       const remote = event.streams[0] ?? new MediaStream([event.track]);
       if (!remote.getVideoTracks().length || phonePeer !== pc) return;
+      if (stream && stream !== remote) stream.getTracks().forEach((track) => track.stop());
       stream = remote;
+      phoneCameraActive = true;
       if (videoElement) { videoElement.srcObject = remote; await videoElement.play().catch(() => {}); }
       if (disposed || phonePeer !== pc) return;
       connected = true;
@@ -201,7 +289,8 @@
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') phoneRoomStatus = 'Phone camera live';
-      else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') phoneRoomStatus = `Phone connection ${pc.connectionState}`;
+      else if (pc.connectionState === 'failed') phoneRoomStatus = 'Phone connection failed · this network may require a TURN relay. Try another Wi-Fi or mobile network.';
+      else if (pc.connectionState === 'disconnected') phoneRoomStatus = 'Phone connection interrupted · waiting for the network to recover…';
     };
     try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); phoneRoomSocket?.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); phoneRoomStatus = 'Connecting to phone camera…'; }
     catch (error) { phoneRoomStatus = error instanceof Error ? error.message : 'Could not connect to phone camera.'; }
@@ -209,6 +298,8 @@
 
   function closePhoneRoom(showStatus = true) {
     phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = [];
+    if (phoneRoomSocketTimer) clearTimeout(phoneRoomSocketTimer);
+    phoneRoomSocketTimer = null;
     if (phoneRoomSocket) { phoneRoomSocket.onclose = null; phoneRoomSocket.close(); phoneRoomSocket = null; }
     phoneRoomCode = ''; phoneGuestToken = ''; phoneInviteUrl = ''; phoneQrCode = '';
     if (showStatus) phoneRoomStatus = 'Phone camera room closed';
@@ -408,7 +499,6 @@
   <div class="actions">
     {#if !connected}
       <button class="connect" onclick={connectCamera} disabled={!!phoneRoomCode || phoneRoomBusy}>Use this computer’s camera</button>
-      <button class="pair-phone" onclick={createPhoneRoom} disabled={phoneRoomBusy || !!phoneRoomCode}>{phoneRoomBusy ? 'Preparing phone link…' : '＋ Use a phone camera'}</button>
     {:else}
       {#if recording}
         <button class="stop" onclick={stopRecording}>■ Stop & add to timeline</button>
@@ -418,17 +508,42 @@
       <button class="disconnect" onclick={disconnect} disabled={recording}>Disconnect</button>
     {/if}
   </div>
-  {#if phoneRoomCode}
-    <div class="phone-pairing" aria-live="polite">
-      <div class="phone-pair-heading"><div><span class="eyebrow">WIRELESS CAMERA SETUP</span><strong>Connect your iPhone or Android</strong><small>{phoneRoomStatus}</small></div><span class:phone-live={connected} class="phone-state"><i></i>{connected ? 'PHONE LIVE' : 'WAITING'}</span></div>
-      <div class="phone-pair-content">
-        {#if phoneQrCode}<img src={phoneQrCode} alt="Private QR invitation to connect your phone camera"/>{:else}<div class="qr-pending">Preparing QR…</div>{/if}
-        <ol class="phone-steps"><li><b>Open your phone camera</b><small>Point it at this QR code and tap the link.</small></li><li><b>Allow camera and microphone</b><small>Keep the phone page open while recording.</small></li><li><b>Start recording here</b><small>Your phone feed will appear in this preview and can be added to the timeline.</small></li></ol>
+
+  <section class="phone-pairing" aria-label="Add a new camera device" aria-live="polite">
+    <div class="phone-pair-heading">
+      <div>
+        <span class="eyebrow">ADD A NEW DEVICE</span>
+        <strong>Connect a phone as a wireless camera</strong>
+        <small>{phoneRoomStatus}</small>
       </div>
-      <div class="phone-pair-actions"><button class="copy-invite" onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy phone invite link</button><button onclick={()=>{closePhoneRoom();releaseCamera();message='Phone camera disconnected.'}}>Close phone connection</button></div>
-      <small class="privacy-note">Private invitation · encrypted WebRTC media · no app installation required</small>
+      <span class:phone-live={phoneCameraActive && connected} class="phone-state"><i></i>{phoneCameraActive && connected ? 'PHONE LIVE' : phoneRoomCode ? 'WAITING FOR PHONE' : 'NO PHONE PAIRED'}</span>
     </div>
-  {/if}
+    <p class="phone-pair-description">Generate a private QR code, scan it with your iPhone or Android, then approve camera and microphone access. The phone becomes the active live source when it connects.</p>
+    <div class="phone-pair-content">
+      {#if phoneQrCode}
+        <img src={phoneQrCode} alt="Private QR invitation to connect a phone camera"/>
+      {:else if phoneRoomBusy || phoneRoomCode}
+        <div class="qr-pending">Preparing QR…</div>
+      {:else}
+        <div class="qr-pending qr-empty">QR code appears here</div>
+      {/if}
+      <ol class="phone-steps">
+        <li><b>Scan the QR code</b><small>Open the phone camera and tap the invitation link.</small></li>
+        <li><b>Allow camera and microphone</b><small>Keep the phone page open while connected.</small></li>
+        <li><b>Check the live preview</b><small>Your phone feed appears here and can be recorded into the timeline.</small></li>
+      </ol>
+    </div>
+    <div class="phone-pair-actions">
+      {#if phoneRoomCode}
+        <button class="copy-invite" onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy invitation link</button>
+        <button onclick={regeneratePhoneRoom} disabled={phoneRoomBusy || recording}>Generate a new QR code</button>
+        <button onclick={closePhoneConnection} disabled={recording}>Close phone connection</button>
+      {:else}
+        <button class="copy-invite" onclick={createPhoneRoom} disabled={phoneRoomBusy || recording}>{phoneRoomBusy ? 'Preparing secure invitation…' : '＋ Add new device · Generate QR code'}</button>
+      {/if}
+    </div>
+    <small class="privacy-note">Private invitation · encrypted WebRTC media · no app installation required. If the phone cannot connect, try another network; some networks require a TURN relay.</small>
+  </section>
   <p role="status">{message}</p>
 </section>
 
@@ -455,10 +570,10 @@
   .device-controls button, .actions button { padding: 6px 10px; border-radius: 4px; font-size: 10px; font-weight: 600; }
   .refresh, .disconnect { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
   .connect { background: var(--accent); color: #111; }
-  .pair-phone { background: #245c86; color: white; }
   .phone-pairing { display: grid; gap: 14px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border)); border-radius: 10px; background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)), var(--bg-elevated) 55%); }
   .phone-pair-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .phone-pair-heading>div { display: grid; gap: 4px; }
+  .phone-pair-description { margin: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
   .phone-pair-heading strong { font-size: 13px; color: var(--text-primary); }
   .phone-pair-heading small, .phone-pairing small { color: var(--text-muted); font-size: 11px; line-height: 1.45; }
   .eyebrow { color: var(--accent); font: 9px var(--font-editor); letter-spacing: .12em; }
@@ -469,6 +584,7 @@
   .phone-pair-content { display: flex; align-items: center; gap: 16px; }
   .phone-pairing img, .qr-pending { flex: 0 0 144px; width: 144px; height: 144px; padding: 7px; object-fit: contain; background: white; border-radius: 8px; }
   .qr-pending { display: grid; place-items: center; color: #475569; font-size: 11px; }
+  .qr-empty { border: 1px dashed #94a3b8; background: color-mix(in srgb, var(--bg-surface) 88%, white); }
   .phone-steps { display: grid; gap: 10px; margin: 0; padding-left: 22px; color: var(--text-primary); }
   .phone-steps li { padding-left: 3px; font-size: 11px; }
   .phone-steps b { display: block; font-weight: 650; }
