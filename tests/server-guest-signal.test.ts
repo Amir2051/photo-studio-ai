@@ -71,6 +71,39 @@ describe('guest room signaling', () => {
     first.close(); second.close(); host.close();
   });
 
+  it('keeps a phone room alive beyond two hours, allows host reconnection, and closes only on explicit disconnect', async () => {
+    let clock = 1_700_000_000_000;
+    const { base, ws, app } = await start({ now: () => clock });
+    const room = await (await fetch(`${base}/api/guest-rooms`, { method: 'POST' })).json();
+    expect(room.expiresAt).toBeNull();
+
+    const host = new WebSocket(`${ws}?room=${room.roomCode}&role=host&token=${room.hostToken}`);
+    await nextMessage(host, 'host-ready');
+    host.send(JSON.stringify({ type: 'invite-guests' }));
+    const invite = await nextMessage(host, 'guest-invite');
+    const guest = new WebSocket(`${ws}?room=${room.roomCode}&role=guest&token=${invite.guestToken}`);
+    const guestReady = await nextMessage(guest, 'guest-ready');
+    await nextMessage(host, 'guest-joined');
+
+    const hostClosed = new Promise<void>(resolve => host.once('close', () => resolve()));
+    host.close();
+    await hostClosed;
+    clock += 3 * 60 * 60 * 1000;
+
+    const restoredHost = new WebSocket(`${ws}?room=${room.roomCode}&role=host&token=${room.hostToken}`);
+    const restoredGuest = nextMessage(restoredHost, 'guest-joined');
+    await nextMessage(restoredHost, 'host-ready');
+    expect((await restoredGuest).guestId).toBe(guestReady.guestId);
+    expect(app.rooms.has(room.roomCode)).toBe(true);
+
+    const guestClosed = nextMessage(guest, 'room-closed');
+    restoredHost.send(JSON.stringify({ type: 'close-room' }));
+    await guestClosed;
+    expect(app.rooms.has(room.roomCode)).toBe(false);
+    restoredHost.close();
+    guest.close();
+  });
+
   it('rejects a fifth guest and issues short-lived TURN credentials when configured', async () => {
     const fixedNow = () => 1_700_000_000_000;
     const { base, ws } = await start({ maxGuests: 4, now: fixedNow, turnUrls: ['turn:relay.example:3478'], turnSharedSecret: 'unit-test-secret' });
