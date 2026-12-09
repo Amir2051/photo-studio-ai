@@ -74,6 +74,7 @@
 
   let main = $state<HTMLElement | null>(null);
   let recents = $state<RecentProject[]>([]);
+  let phonePairingRequested = $state(false);
 
   const commands = buildCommands();
 
@@ -192,6 +193,12 @@
   // any way to request the browser's camera permission.
   function openCameraFromWelcome() {
     ensureProjectForImport('Starter video project created. Camera panel opened—connect a camera to preview or record.');
+    leftPanelTab.set('capture');
+  }
+
+  function openPhoneCameraFromWelcome() {
+    phonePairingRequested = true;
+    ensureProjectForImport('Starter video project created. Preparing your private phone-camera QR invitation.');
     leftPanelTab.set('capture');
   }
 
@@ -320,7 +327,9 @@
           {:else if $leftPanelTab === 'record'}
             <MicrophoneRecorder tracks={audioTracks} onrecord={addRecording} />
           {:else if $leftPanelTab === 'capture'}
-            <LiveCameraCapture />
+            <LiveCameraCapture
+              autoStartPhone={phonePairingRequested}
+              onPhonePairingStarted={() => (phonePairingRequested = false)} />
           {:else if $leftPanelTab === 'analysis'}
             <LocalAudioAnalysis clips={analysisClips} media={$project?.media ?? []} fps={$activeSequence?.fps ?? 30} />
           {:else if $leftPanelTab === 'production'}
@@ -396,6 +405,7 @@
       onopenfile={() => void openProjectFile()}
       onimport={importFootage}
       oncamera={openCameraFromWelcome}
+      onphonecamera={openPhoneCameraFromWelcome}
     />
   {/if}
 

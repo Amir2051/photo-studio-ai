@@ -13,6 +13,15 @@
   import { addToast, playhead, selection } from '#lib/stores/app.ts';
   import type { Track, TrackKind } from '#lib/project/types.ts';
 
+  let {
+    autoStartPhone = false,
+    onPhonePairingStarted = () => {}
+  }: {
+    autoStartPhone?: boolean;
+    onPhonePairingStarted?: () => void;
+  } = $props();
+  let autoStartPhoneHandled = false;
+
   let videoElement = $state<HTMLVideoElement | null>(null);
   let cameras = $state<MediaDeviceInfo[]>([]);
   let microphones = $state<MediaDeviceInfo[]>([]);
@@ -57,6 +66,11 @@
   onMount(() => {
     void refreshDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    if (autoStartPhone && !autoStartPhoneHandled) {
+      autoStartPhoneHandled = true;
+      onPhonePairingStarted();
+      void createPhoneRoom();
+    }
   });
 
   function releaseCamera() {
@@ -121,6 +135,7 @@
     try { phoneQrCode = await QRCode.toDataURL(phoneInviteUrl, { errorCorrectionLevel: 'M', margin: 2, width: 240, color: { dark: '#111827', light: '#ffffff' } }); }
     catch { phoneQrCode = ''; phoneRoomStatus = 'Invitation ready · QR generation failed; copy the link instead.'; }
   }
+
 
 
   async function createPhoneRoom() {
