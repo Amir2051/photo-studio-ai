@@ -581,7 +581,7 @@
     <div class="phone-pair-actions">
       {#if phoneRoomCode}
         <button class="copy-invite" onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy phone link</button>
-        <button onclick={closePhoneConnection} disabled={recording}>Close phone connection</button>
+        <button onclick={closePhoneConnection} disabled={recording}>Disconnect phone</button>
       {/if}
     </div>
     <small class="privacy-note">Private invitation · encrypted WebRTC media · no app installation required. If the phone cannot connect, try another network; some networks require a TURN relay.</small>
