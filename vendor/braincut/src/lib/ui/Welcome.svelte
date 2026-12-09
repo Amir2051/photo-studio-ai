@@ -9,13 +9,15 @@
     onopen,
     onopenfile,
     onimport,
-    oncamera
+    oncamera,
+    onphonecamera
   }: {
     recents?: RecentProject[];
     onopen: (id: string) => void;
     onopenfile: () => void;
     onimport: () => void;
     oncamera: () => void;
+    onphonecamera: () => void;
   } = $props();
 
   function sequences(count: number): string {
@@ -41,7 +43,10 @@
     </p>
 
     <div class="welcome-actions">
-      <button class="welcome-btn primary" onclick={onimport}>
+      <button class="welcome-btn primary phone-camera-cta" onclick={onphonecamera}>
+        Connect phone camera · show QR code
+      </button>
+      <button class="welcome-btn secondary" onclick={onimport}>
         <Icon name="importIcon" size={14} />
         Import footage
       </button>
@@ -141,6 +146,13 @@
 
   .welcome-btn.primary:hover {
     background: var(--accent-hover);
+  }
+
+  .welcome-btn.phone-camera-cta {
+    min-height: 42px;
+    padding-inline: 20px;
+    font-weight: 650;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 
   .welcome-btn.secondary {
