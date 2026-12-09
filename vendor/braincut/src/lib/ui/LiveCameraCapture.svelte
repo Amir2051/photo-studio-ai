@@ -575,7 +575,7 @@
   .device-controls button, .actions button { padding: 6px 10px; border-radius: 4px; font-size: 10px; font-weight: 600; }
   .refresh, .disconnect { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
   .connect { background: var(--accent); color: #111; }
-  .phone-pairing { display: grid; gap: 12px; min-width: 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border)); border-radius: 12px; background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 9%, var(--bg-elevated)), var(--bg-elevated) 58%); }
+  .phone-pairing { display: grid; gap: 12px; min-width: 0; container-type: inline-size; padding: 16px; border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border)); border-radius: 12px; background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 9%, var(--bg-elevated)), var(--bg-elevated) 58%); }
   .phone-pair-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }
   .phone-pair-title { display: grid; gap: 5px; min-width: 0; }
   .phone-pair-primary { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 0 auto; }
@@ -604,7 +604,7 @@
   .phone-pair-actions button { min-height: 38px; padding: 8px 12px; border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); font-size: 11px; }
   .phone-pair-actions .copy-invite { background: var(--accent); color: #10151c; border-color: transparent; font-weight: 700; }
   .phone-pairing .privacy-note { font-size: 10px; }
-  @media (max-width: 520px) { .phone-pairing { padding: 12px; } .phone-pair-heading { align-items: stretch; flex-direction: column; } .phone-pair-primary { align-items: stretch; flex-direction: row; justify-content: space-between; flex-wrap: wrap; } .phone-generate-btn { flex: 1 1 100%; } .phone-pair-content { grid-template-columns: 1fr; gap: 14px; } .phone-qr-panel { width: 100%; } .phone-pairing img, .qr-pending { max-width: 220px; } .phone-pair-actions { display: grid; grid-template-columns: 1fr; } .phone-pair-actions button { width: 100%; } }
+  @container (max-width: 520px) { .phone-pairing { padding: 12px; } .phone-pair-heading { align-items: stretch; flex-direction: column; } .phone-pair-primary { align-items: stretch; flex-direction: row; justify-content: space-between; flex-wrap: wrap; } .phone-generate-btn { flex: 1 1 100%; } .phone-pair-content { grid-template-columns: 1fr; gap: 14px; } .phone-qr-panel { width: 100%; } .phone-pairing img, .qr-pending { max-width: 220px; } .phone-pair-actions { display: grid; grid-template-columns: 1fr; } .phone-pair-actions button { width: 100%; } }
   .record { background: #b8323b; color: white; }
   .stop { background: #a62b32; color: white; }
   .camera-capture p { margin: 0; line-height: 1.4; }
