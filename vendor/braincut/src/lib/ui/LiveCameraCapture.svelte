@@ -35,7 +35,7 @@
   let startedAt = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
-  const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
+  const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
   let phoneRoomCode = $state('');
   let phoneHostToken = '';
   let phoneGuestToken = '';
@@ -131,7 +131,7 @@
     releaseCamera();
   });
 
-  function phoneRoomSocketUrl() { return `${phoneSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; }
+  function phoneRoomSocketUrl() { const base = phoneSignalBase || `${location.protocol}//${location.host}`; return `${base.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; }
 
   function schedulePhoneRoomReconnect() {
     if (disposed || !phoneRoomCode || !phoneHostToken || phoneRoomReconnectTimer) return;

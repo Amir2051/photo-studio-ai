@@ -325,8 +325,8 @@
       pc.addEventListener('icegatheringstatechange', check);
     });
   }
-  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
-  function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/guest-signal/ws`; }
+  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
+  function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/ws`; }
   function scheduleProductionRoomReconnect() {
     if (disposed || !roomCode || !roomHostToken || roomReconnectTimer) return;
     const delay = Math.min(15_000, 1_000 * 2 ** roomReconnectAttempt++);

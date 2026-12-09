@@ -75,6 +75,49 @@ describe('guest room signaling', () => {
     first.close(); second.close(); host.close();
   });
 
+  it('applies room-creation limits per forwarded client IP behind the reverse proxy', async () => {
+    const { base } = await start();
+    const create = (ip: string) => fetch(`${base}/api/guest-rooms`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': ip },
+      body: '{}',
+    });
+    for (let index = 0; index < 5; index += 1) expect((await create('198.51.100.10')).status).toBe(201);
+    expect((await create('198.51.100.10')).status).toBe(429);
+    expect((await create('198.51.100.11')).status).toBe(201);
+  });
+
+  it('keeps rooms alive after host disconnect, supports host reconnect, and closes explicitly', async () => {
+    const { base, ws, app } = await start();
+    const room = await (await fetch(`${base}/api/guest-rooms`, { method: 'POST' })).json();
+    expect(room.expiresAt).toBeNull();
+    const host = new WebSocket(`${ws}?room=${room.roomCode}&role=host&token=${room.hostToken}`);
+    await nextMessage(host, 'host-ready');
+    host.send(JSON.stringify({ type: 'invite-guests' }));
+    const invite = await nextMessage(host, 'guest-invite');
+    const firstJoined = nextMessage(host, 'guest-joined');
+    const guest = new WebSocket(`${ws}?room=${room.roomCode}&role=guest&token=${invite.guestToken}`);
+    const guestReady = await nextMessage(guest, 'guest-ready');
+    await firstJoined;
+
+    const hostClosed = new Promise<void>(resolve => host.once('close', () => resolve()));
+    host.close();
+    await hostClosed;
+
+    const restoredHost = new WebSocket(`${ws}?room=${room.roomCode}&role=host&token=${room.hostToken}`);
+    const restoredGuestJoined = nextMessage(restoredHost, 'guest-joined');
+    await nextMessage(restoredHost, 'host-ready');
+    expect((await restoredGuestJoined).guestId).toBe(guestReady.guestId);
+    expect(app.rooms.has(room.roomCode)).toBe(true);
+
+    const guestClosed = nextMessage(guest, 'room-closed');
+    restoredHost.send(JSON.stringify({ type: 'close-room' }));
+    await guestClosed;
+    expect(app.rooms.has(room.roomCode)).toBe(false);
+    guest.close();
+    restoredHost.close();
+  });
+
   it('rejects a fifth guest and issues short-lived TURN credentials when configured', async () => {
     const fixedNow = () => 1_700_000_000_000;
     const { base, ws } = await start({ maxGuests: 4, now: fixedNow, turnUrls: ['turn:relay.example:3478'], turnSharedSecret: 'unit-test-secret' });

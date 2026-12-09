@@ -1,5 +1,5 @@
 const studioOrigin = 'https://studio.safenestt.com';
-const guestSignalOrigin = 'https://every-frame-guest-signal.onrender.com';
+const guestSignalOrigin = studioOrigin;
 
 async function fetchWithTimeout(url, options = {}) {
   return fetch(url, { ...options, signal: AbortSignal.timeout(15_000) });
@@ -44,7 +44,7 @@ let healthResponse;
 let lastHealthError;
 for (let attempt = 1; attempt <= 12; attempt += 1) {
   try {
-    healthResponse = await fetchWithTimeout(`${guestSignalOrigin}/health`);
+    healthResponse = await fetchWithTimeout(`${guestSignalOrigin}/health/guest-signal`);
     if (healthResponse.ok) break;
     lastHealthError = new Error(`health returned HTTP ${healthResponse.status}`);
   } catch (error) {

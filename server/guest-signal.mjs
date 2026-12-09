@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
 
-const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_ROOMS = 200;
 const MAX_GUESTS = 4;
 const MAX_SIGNAL_BYTES = 64 * 1024;
@@ -22,6 +22,13 @@ const equalSecret = (a, b) => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
+const requestIp = req => {
+  for (const header of ['cf-connecting-ip', 'x-real-ip']) {
+    const value = req.headers[header];
+    if (typeof value === 'string' && isIP(value.trim())) return value.trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+};
 const validIceCandidate = candidate => candidate === null || (
   candidate && typeof candidate === 'object' && !Array.isArray(candidate) &&
   typeof candidate.candidate === 'string' && candidate.candidate.length <= 8192 &&
@@ -46,7 +53,7 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
     if (req.method === 'GET' && req.url === '/health') return json(res, 200, { status: 'ok', service: 'every-frame-guest-signaling' });
     if (req.method !== 'POST' || req.url !== '/api/guest-rooms') return json(res, 404, { error: 'Not found.' });
     if (!originAllowed) return json(res, 403, { error: 'Origin not allowed.' }, origin);
-    const ip = req.socket.remoteAddress || 'unknown';
+    const ip = requestIp(req);
     const bucket = roomCreationBuckets.get(ip) || { start: now(), count: 0 };
     if (now() - bucket.start >= 10 * 60 * 1000) { bucket.start = now(); bucket.count = 0; }
     bucket.count += 1; roomCreationBuckets.set(ip, bucket);
@@ -54,13 +61,13 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
     let size = 0;
     req.on('data', chunk => { size += chunk.length; if (size > 2048) { json(res, 413, { error: 'Request too large.' }, origin); req.destroy(); } });
     req.on('end', () => {
-      for (const [code, room] of rooms) if (room.expiresAt <= now() || room.closed) closeRoom(code);
+      for (const [code, room] of rooms) if (room.closed) closeRoom(code);
       if (rooms.size >= maxRooms) return json(res, 503, { error: 'Room capacity reached. Try again later.' }, origin);
       let code; do { code = roomCode(); } while (rooms.has(code));
       const hostToken = randomToken();
-      const room = { code, hostToken, host: null, guests: new Map(), createdAt: now(), expiresAt: now() + ROOM_TTL_MS, closed: false };
+      const room = { code, hostToken, host: null, guests: new Map(), createdAt: now(), closed: false };
       rooms.set(code, room);
-      return json(res, 201, { roomCode: code, hostToken, expiresAt: room.expiresAt, maxGuests, signalingPath: '/ws' }, origin);
+      return json(res, 201, { roomCode: code, hostToken, expiresAt: null, maxGuests, signalingPath: '/ws' }, origin);
     });
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SIGNAL_BYTES, perMessageDeflate: false });
@@ -76,17 +83,18 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
     if (allowedOrigins.length && (!origin || !allowedOrigins.includes(origin))) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
     const url = new URL(req.url || '/', 'http://localhost');
     if (url.pathname !== '/ws') { socket.write('HTTP/1.1 404 Not Found\r\n\r\n'); return socket.destroy(); }
-    const ip = req.socket.remoteAddress || 'unknown';
+    const ip = requestIp(req);
     if ((ipConnections.get(ip) || 0) >= MAX_CONNECTIONS_PER_IP) { socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n'); return socket.destroy(); }
     wss.handleUpgrade(req, socket, head, ws => {
       ipConnections.set(ip, (ipConnections.get(ip) || 0) + 1);
       ws.once('close', () => { const count = (ipConnections.get(ip) || 1) - 1; if (count) ipConnections.set(ip, count); else ipConnections.delete(ip); });
       const role = url.searchParams.get('role'); const code = url.searchParams.get('room') || ''; const token = url.searchParams.get('token') || '';
       const room = rooms.get(code);
-      if (!room || room.closed || room.expiresAt <= now()) { send(ws, { type: 'error', message: 'Room not found or expired.' }); return ws.close(1008, 'Room unavailable'); }
+      if (!room || room.closed) { send(ws, { type: 'error', message: 'Room not found or disconnected.' }); return ws.close(1008, 'Room unavailable'); }
       if (role === 'host') {
-        if (!equalSecret(token, room.hostToken) || room.host) { send(ws, { type: 'error', message: 'Invalid host credentials or host already connected.' }); return ws.close(1008, 'Unauthorized'); }
+        if (!equalSecret(token, room.hostToken) || (room.host && room.host.readyState === WebSocket.OPEN)) { send(ws, { type: 'error', message: 'Invalid host credentials or host already connected.' }); return ws.close(1008, 'Unauthorized'); }
         room.host = ws; ws.guestId = 'host'; ws.roomCode = code; ws.role = 'host'; send(ws, { type: 'host-ready', roomCode: code, guestCount: room.guests.size, maxGuests, iceServers: iceServers(code) });
+        for (const guestId of room.guests.keys()) send(ws, { type: 'guest-joined', guestId });
       } else if (role === 'guest') {
         if (!equalSecret(token, room.guestToken) || !room.guestToken) { send(ws, { type: 'error', message: 'This room requires a valid guest invitation.' }); return ws.close(1008, 'Unauthorized'); }
         if (room.guests.size >= maxGuests) { send(ws, { type: 'error', message: 'This room is full.' }); return ws.close(1008, 'Room full'); }
@@ -98,7 +106,9 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
         let msg; try { msg = JSON.parse(raw.toString()); } catch { return send(ws, { type: 'error', message: 'Invalid signaling message.' }); }
         if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return send(ws, { type: 'error', message: 'Invalid signaling message.' });
         const current = rooms.get(ws.roomCode); if (!current || current.closed) return ws.close(1008, 'Room closed');
-        if (ws.role === 'host' && msg.type === 'invite-guests') {
+        if (ws.role === 'host' && msg.type === 'close-room') {
+          closeRoom(ws.roomCode);
+        } else if (ws.role === 'host' && msg.type === 'invite-guests') {
           if (current.guestToken) return send(ws, { type: 'guest-invite', guestToken: current.guestToken, guestUrlPath: '/guest.html', roomCode: current.code });
           current.guestToken = randomToken(); send(ws, { type: 'guest-invite', guestToken: current.guestToken, guestUrlPath: '/guest.html', roomCode: current.code });
         } else if (ws.role === 'host' && ['offer', 'candidate', 'host-control'].includes(msg.type)) {
@@ -120,13 +130,12 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
       });
       ws.on('close', () => {
         const current = rooms.get(ws.roomCode); if (!current) return;
-        if (ws.role === 'host' && current.host === ws) closeRoom(ws.roomCode);
+        if (ws.role === 'host' && current.host === ws) current.host = null;
         else if (ws.role === 'guest' && current.guests.get(ws.guestId) === ws) { current.guests.delete(ws.guestId); send(current.host, { type: 'guest-left', guestId: ws.guestId }); }
       });
     });
   });
-  const expiryTimer = setInterval(() => { for (const [code, room] of rooms) if (room.expiresAt <= now()) closeRoom(code); }, 60_000); expiryTimer.unref?.();
-  return { server, wss, rooms, listen: () => new Promise(resolve => server.listen(port, host, () => resolve(server.address()))), close: () => new Promise(resolve => { clearInterval(expiryTimer); for (const code of [...rooms.keys()]) closeRoom(code); wss.close(); server.close(resolve); }) };
+  return { server, wss, rooms, listen: () => new Promise(resolve => server.listen(port, host, () => resolve(server.address()))), close: () => new Promise(resolve => { for (const code of [...rooms.keys()]) closeRoom(code); wss.close(); server.close(resolve); }) };
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
