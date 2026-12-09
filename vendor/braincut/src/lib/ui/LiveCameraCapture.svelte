@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { resolve } from '$app/paths';
+  import QRCode from 'qrcode';
   import { get } from 'svelte/store';
   import { recordingFile } from '#lib/media/recording.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import { importFiles } from '#lib/media/import.ts';
+  import { wakeGuestSignal } from '#lib/guestSignal.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { addTrack, canPlace, placeClips } from '#lib/project/ops.ts';
   import { activeSequence, editSequence } from '#lib/project/store.ts';
@@ -26,6 +29,17 @@
   let startedAt = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
+  const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
+  let phoneRoomCode = $state('');
+  let phoneGuestToken = '';
+  let phoneInviteUrl = $state('');
+  let phoneQrCode = $state('');
+  let phoneRoomStatus = $state('No phone connected');
+  let phoneRoomBusy = $state(false);
+  let phoneRoomSocket: WebSocket | null = null;
+  let phonePeer: RTCPeerConnection | null = null;
+  let phoneGuestId = '';
+  let pendingPhoneCandidates: Array<RTCIceCandidateInit | null> = [];
 
   async function refreshDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -90,8 +104,106 @@
       recorder.onstop = null;
       recorder.stop();
     }
+    closePhoneRoom(false);
     releaseCamera();
   });
+
+  function phoneRoomSocketUrl() { return `${phoneSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; }
+
+  function buildPhoneInviteUrl(): string {
+    const editorRoot = new URL(resolve('/'), location.origin);
+    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(phoneRoomCode)}&token=${encodeURIComponent(phoneGuestToken)}`;
+  }
+
+  async function updatePhoneInviteQr() {
+    if (!phoneRoomCode || !phoneGuestToken) return;
+    phoneInviteUrl = buildPhoneInviteUrl();
+    try { phoneQrCode = await QRCode.toDataURL(phoneInviteUrl, { errorCorrectionLevel: 'M', margin: 2, width: 240, color: { dark: '#111827', light: '#ffffff' } }); }
+    catch { phoneQrCode = ''; phoneRoomStatus = 'Invitation ready · QR generation failed; copy the link instead.'; }
+  }
+
+
+  async function createPhoneRoom() {
+    if (phoneRoomBusy || phoneRoomSocket || connected || recording) return;
+    phoneRoomBusy = true; phoneRoomStatus = 'Opening a secure phone camera room…';
+    try {
+      await wakeGuestSignal(`${phoneSignalBase}/health`, { onWaiting: () => { phoneRoomStatus = 'Waking the phone connection service…'; } });
+      const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `Phone room creation failed (HTTP ${response.status}).`);
+      phoneRoomCode = payload.roomCode;
+      const socket = new WebSocket(`${phoneRoomSocketUrl()}?room=${encodeURIComponent(payload.roomCode)}&role=host&token=${encodeURIComponent(payload.hostToken)}`);
+      phoneRoomSocket = socket;
+      socket.onopen = () => { phoneRoomStatus = 'Secure room connected · preparing phone invitation…'; };
+      socket.onmessage = async (event) => {
+        const signal = JSON.parse(event.data);
+        if (signal.type === 'host-ready') { socket.send(JSON.stringify({ type: 'invite-guests' })); }
+        else if (signal.type === 'guest-invite') { phoneGuestToken = signal.guestToken; await updatePhoneInviteQr(); phoneRoomStatus = 'Ready · scan the QR code with your phone'; }
+        else if (signal.type === 'guest-joined') {
+          if (phonePeer) socket.send(JSON.stringify({ type: 'host-control', guestId: signal.guestId, action: 'kick' }));
+          else { phoneGuestId = signal.guestId; await connectPhoneGuest(signal.guestId, signal.iceServers); }
+        }
+        else if (signal.type === 'answer' && phonePeer && signal.guestId === phoneGuestId) {
+          await phonePeer.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+          for (const candidate of pendingPhoneCandidates) await phonePeer.addIceCandidate(candidate);
+          pendingPhoneCandidates = [];
+          phoneRoomStatus = 'Phone camera connected';
+        }
+        else if (signal.type === 'candidate' && phonePeer && signal.guestId === phoneGuestId) {
+          if (phonePeer.remoteDescription) await phonePeer.addIceCandidate(signal.candidate);
+          else pendingPhoneCandidates.push(signal.candidate);
+        }
+        else if (signal.type === 'guest-left' && signal.guestId === phoneGuestId) { phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = []; releaseCamera(); phoneRoomStatus = 'Phone disconnected · scan again to reconnect'; message = 'Phone camera disconnected. Pair the phone again to continue.'; }
+        else if (signal.type === 'guest-status' && signal.guestId === phoneGuestId) phoneRoomStatus = `Phone ${String(signal.status).replaceAll('-', ' ')}`;
+        else if (signal.type === 'error') phoneRoomStatus = signal.message;
+        else if (signal.type === 'room-closed') { closePhoneRoom(false); releaseCamera(); phoneRoomStatus = 'Phone room closed'; }
+      };
+      socket.onerror = () => { phoneRoomStatus = 'Could not reach the secure phone signaling service.'; };
+      socket.onclose = () => { if (phoneRoomSocket === socket) phoneRoomSocket = null; if (!disposed && phoneRoomCode) phoneRoomStatus = 'Phone room disconnected'; };
+    } catch (error) { phoneRoomStatus = error instanceof Error ? error.message : 'Could not create a phone camera room.'; phoneRoomCode = ''; }
+    finally { phoneRoomBusy = false; }
+  }
+
+  async function connectPhoneGuest(guestId: string, iceServers?: RTCIceServer[]) {
+    if (!phoneRoomSocket || phonePeer) return;
+    const pc = new RTCPeerConnection({ iceServers: iceServers?.length ? iceServers : [{ urls: 'stun:stun.l.google.com:19302' }], bundlePolicy: 'max-bundle' });
+    phonePeer = pc; pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.onicecandidate = (event) => {
+      if (phoneRoomSocket?.readyState === WebSocket.OPEN) phoneRoomSocket.send(JSON.stringify({ type: 'candidate', guestId, candidate: event.candidate?.toJSON() ?? null }));
+    };
+    pc.ontrack = async (event) => {
+      const remote = event.streams[0] ?? new MediaStream([event.track]);
+      if (!remote.getVideoTracks().length || phonePeer !== pc) return;
+      stream = remote;
+      if (videoElement) { videoElement.srcObject = remote; await videoElement.play().catch(() => {}); }
+      if (disposed || phonePeer !== pc) return;
+      connected = true;
+      const track = remote.getVideoTracks()[0];
+      track?.addEventListener('ended', () => { if (phonePeer !== pc) return; releaseCamera(); phoneRoomStatus = 'Phone video ended'; message = 'Phone camera stopped. Reconnect it from the phone.'; });
+      message = 'Wireless phone camera connected · ready to record directly into your timeline.';
+      phoneRoomStatus = 'Phone camera live';
+      await refreshDevices();
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') phoneRoomStatus = 'Phone camera live';
+      else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') phoneRoomStatus = `Phone connection ${pc.connectionState}`;
+    };
+    try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); phoneRoomSocket?.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); phoneRoomStatus = 'Connecting to phone camera…'; }
+    catch (error) { phoneRoomStatus = error instanceof Error ? error.message : 'Could not connect to phone camera.'; }
+  }
+
+  function closePhoneRoom(showStatus = true) {
+    phonePeer?.close(); phonePeer = null; phoneGuestId = ''; pendingPhoneCandidates = [];
+    if (phoneRoomSocket) { phoneRoomSocket.onclose = null; phoneRoomSocket.close(); phoneRoomSocket = null; }
+    phoneRoomCode = ''; phoneGuestToken = ''; phoneInviteUrl = ''; phoneQrCode = '';
+    if (showStatus) phoneRoomStatus = 'Phone camera room closed';
+  }
+
+  async function copyPhoneInvite() {
+    if (!phoneInviteUrl) return;
+    try { await navigator.clipboard.writeText(phoneInviteUrl); phoneRoomStatus = 'Private phone invitation copied'; }
+    catch { phoneRoomStatus = `Copy unavailable · ${phoneInviteUrl}`; }
+  }
 
   async function connectCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -244,6 +356,7 @@
 
   function disconnect() {
     if (recording) stopRecording();
+    closePhoneRoom(false);
     releaseCamera();
     message = 'Camera disconnected. Any completed recording remains in the project.';
   }
@@ -279,7 +392,8 @@
   </div>
   <div class="actions">
     {#if !connected}
-      <button class="connect" onclick={connectCamera}>Connect camera</button>
+      <button class="connect" onclick={connectCamera} disabled={!!phoneRoomCode || phoneRoomBusy}>Connect camera</button>
+      <button class="pair-phone" onclick={createPhoneRoom} disabled={phoneRoomBusy || !!phoneRoomCode}>Connect phone wirelessly</button>
     {:else}
       {#if recording}
         <button class="stop" onclick={stopRecording}>■ Stop & add to timeline</button>
@@ -289,6 +403,7 @@
       <button class="disconnect" onclick={disconnect} disabled={recording}>Disconnect</button>
     {/if}
   </div>
+  {#if phoneRoomCode}<div class="phone-pairing"><div><strong>WIRELESS PHONE CAMERA</strong><small>{phoneRoomStatus}</small></div>{#if phoneQrCode}<img src={phoneQrCode} alt="Scan to connect an iPhone or Android phone"/><small>Scan with your phone camera · allow camera and microphone</small>{/if}<div class="phone-pair-actions"><button onclick={copyPhoneInvite} disabled={!phoneInviteUrl}>Copy private link</button><button onclick={()=>{closePhoneRoom();releaseCamera();message='Phone camera disconnected.'}}>Close phone room</button></div></div>{/if}
   <p role="status">{message}</p>
 </section>
 
@@ -315,6 +430,14 @@
   .device-controls button, .actions button { padding: 6px 10px; border-radius: 4px; font-size: 10px; font-weight: 600; }
   .refresh, .disconnect { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
   .connect { background: var(--accent); color: #111; }
+  .pair-phone { background: #245c86; color: white; }
+  .phone-pairing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); }
+  .phone-pairing>div:first-child { display: grid; gap: 4px; min-width: 150px; }
+  .phone-pairing strong { font-size: 10px; }
+  .phone-pairing small { color: var(--text-muted); font-size: 10px; }
+  .phone-pairing img { width: 128px; height: 128px; padding: 4px; background: white; border-radius: 4px; }
+  .phone-pair-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .phone-pair-actions button { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); }
   .record { background: #b8323b; color: white; }
   .stop { background: #a62b32; color: white; }
   .camera-capture p { margin: 0; line-height: 1.4; }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import QRCode from 'qrcode';
   import { resolve } from '$app/paths';
   import { get } from 'svelte/store';
   import { recordingFile } from '#lib/media/recording.ts';
@@ -58,11 +59,14 @@
   let previousOutbound: { bytes: number; timestamp: number; frames: number } | null = null;
   type Guest = { id: string; name: string; status: string; audioEnabled: boolean; videoEnabled: boolean; quality: string };
   let guestPeers = new Map<string, RTCPeerConnection>();
+  let pendingRoomCandidates = new Map<string, Array<RTCIceCandidateInit | null>>();
   const guestSourcePending = new Set<string>();
   let guests = $state<Guest[]>([]);
   let roomSocket = $state<WebSocket | null>(null);
   let roomCode = $state('');
   let guestToken = $state('');
+  let guestInviteUrl = $state('');
+  let guestQrCode = $state('');
   let roomStatus = $state('No production room open');
   let roomBusy = $state(false);
   let roomIceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
@@ -296,7 +300,7 @@
       pc.addEventListener('icegatheringstatechange', check);
     });
   }
-  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
+  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
   function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/guest-signal/ws`; }
   async function createProductionRoom() {
     if (roomBusy || roomSocket) return; roomBusy = true; roomStatus = 'Creating private production room…';
@@ -325,7 +329,7 @@
         guestStatsTimer = setInterval(() => void refreshGuestQuality(), 3000);
       };
 
-      socket.onmessage = (event) => {
+      socket.onmessage = async (event) => {
         const message = JSON.parse(event.data);
 
         if (message.type === 'host-ready') {
@@ -334,13 +338,24 @@
           socket.send(JSON.stringify({ type: 'invite-guests' }));
         } else if (message.type === 'guest-invite') {
           guestToken = message.guestToken;
-          roomStatus = 'Room open · invitation ready';
+          await updateGuestInviteQr();
+          roomStatus = 'Room open · scan the QR code with any phone';
         } else if (message.type === 'guest-joined') {
           void connectRoomGuest(message.guestId);
         } else if (message.type === 'answer') {
           const pc = guestPeers.get(message.guestId);
-
-          if (pc) void pc.setRemoteDescription({ type: 'answer', sdp: message.sdp }).then(() => updateGuest(message.guestId, { status: 'Connected' })).catch(() => updateGuest(message.guestId, { status: 'Answer rejected' }));
+          if (pc) void pc.setRemoteDescription({ type: 'answer', sdp: message.sdp }).then(async () => {
+            const pending = pendingRoomCandidates.get(message.guestId) ?? [];
+            pendingRoomCandidates.delete(message.guestId);
+            for (const candidate of pending) await pc.addIceCandidate(candidate);
+            updateGuest(message.guestId, { status: 'Connected' });
+          }).catch(() => updateGuest(message.guestId, { status: 'Answer rejected' }));
+        } else if (message.type === 'candidate') {
+          const pc = guestPeers.get(message.guestId);
+          if (pc) {
+            if (pc.remoteDescription) void pc.addIceCandidate(message.candidate).catch(() => updateGuest(message.guestId, { status: 'Network candidate rejected' }));
+            else pendingRoomCandidates.set(message.guestId, [...pendingRoomCandidates.get(message.guestId) ?? [], message.candidate]);
+          }
         } else if (message.type === 'guest-left') {
           removeRoomGuest(message.guestId);
         } else if (message.type === 'guest-status') {
@@ -393,6 +408,9 @@
 
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.onicecandidate = (event) => {
+      if (roomSocket?.readyState === WebSocket.OPEN) roomSocket.send(JSON.stringify({ type: 'candidate', guestId, candidate: event.candidate?.toJSON() ?? null }));
+    };
 
     pc.ontrack = (event) => {
       const stream = event.streams[0] ?? new MediaStream([event.track]);
@@ -434,7 +452,7 @@
       });
     };
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'connected') updateGuest(guestId, { status: 'Connected' }); else if (['failed','disconnected','closed'].includes(pc.connectionState)) updateGuest(guestId, { status: pc.connectionState }); };
-    try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); await waitForIce(pc, 20000); roomSocket?.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); }
+    try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); roomSocket?.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); }
     catch (e) { updateGuest(guestId, { status: e instanceof Error ? e.message : 'Offer failed' }); }
   }
 
@@ -446,6 +464,7 @@
     guestSourcePending.delete(id);
 
     const pc = guestPeers.get(id);
+    pendingRoomCandidates.delete(id);
 
     if (pc) {
       pc.ontrack = null;
@@ -537,19 +556,35 @@
 
     roomCode = '';
     guestToken = '';
+    guestInviteUrl = '';
+    guestQrCode = '';
 
     if (showStatus) roomStatus = 'Production room closed';
   }
 
-  async function copyGuestInvite() {
+  function buildGuestInviteUrl(): string {
     const editorRoot = new URL(resolve('/'), location.origin);
-    const invite = `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(guestToken)}`;
+    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(guestToken)}`;
+  }
 
+  async function updateGuestInviteQr() {
+    if (!roomCode || !guestToken) return;
+    guestInviteUrl = buildGuestInviteUrl();
+    try {
+      guestQrCode = await QRCode.toDataURL(guestInviteUrl, { errorCorrectionLevel: 'M', margin: 2, width: 240, color: { dark: '#111827', light: '#ffffff' } });
+    } catch {
+      guestQrCode = '';
+      roomStatus = 'Invitation ready · QR generation failed; copy the private link instead.';
+    }
+  }
+
+  async function copyGuestInvite() {
+    const invite = guestInviteUrl || buildGuestInviteUrl();
     try {
       await navigator.clipboard.writeText(invite);
-      roomStatus = 'Guest invitation link copied.';
+      roomStatus = 'Private phone invitation link copied.';
     } catch {
-      roomStatus = `Copy blocked · guest link: ${invite}`;
+      roomStatus = `Clipboard unavailable · private link: ${invite}`;
     }
   }
 
@@ -879,7 +914,8 @@
   <section class="guest-panel" aria-label="Remote guest connection">
     <div class="broadcast-heading"><strong>PRODUCER · GUEST ROOM</strong><span>{roomStatus}</span></div>
     {#if !roomSocket}<button class="guest-action" onclick={createProductionRoom} disabled={roomBusy || recording}>＋ Open private guest room</button>{:else}
-      <div class="room-code"><span>ROOM CODE</span><strong>{roomCode}</strong><button class="guest-action" onclick={copyGuestInvite} disabled={!guestToken}>Copy guest invitation</button></div>
+      <div class="room-code"><span>PHONE PAIRING CODE</span><strong>{roomCode}</strong><button class="guest-action" onclick={copyGuestInvite} disabled={!guestToken}>Copy private link</button></div>
+      {#if guestQrCode}<div class="phone-qr-card"><img src={guestQrCode} alt="Scan to connect an iPhone or Android phone as a wireless camera"/><div><strong>Scan with your phone camera</strong><small>Open the link, allow camera and microphone, then your phone appears as a live camera source.</small></div></div>{/if}
       <div class="guest-roster">{#each guests as guest (guest.id)}<article class="guest-row"><div><strong>{guest.name}</strong><small>{guest.status} · {guest.quality}</small></div><div class="guest-controls"><button onclick={()=>guestControl(guest.id,guest.audioEnabled?'mute-audio':'enable-audio')}>{guest.audioEnabled?'Mute':'Unmute'}</button><button onclick={()=>guestControl(guest.id,guest.videoEnabled?'disable-video':'enable-video')}>{guest.videoEnabled?'Stop cam':'Enable cam'}</button><button class="guest-close" onclick={()=>guestControl(guest.id,'kick')}>Remove</button></div></article>{/each}{#if guests.length===0}<small>Room is open · waiting for participants (up to 4 guests)</small>{/if}</div>
       <button class="guest-close" onclick={()=>closeRoom()}>Close guest room</button>
     {/if}
@@ -897,5 +933,5 @@
 </section>
 
 <style>
-.room-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px;background:var(--bg-surface);border-radius:4px}.room-code span{font:9px var(--font-editor);color:var(--text-muted)}.room-code strong{font:700 18px var(--font-editor);letter-spacing:.12em}.guest-roster{display:grid;gap:6px}.guest-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--border);border-radius:4px}.guest-row>div:first-child{display:grid;gap:3px}.guest-row strong{font-size:10px}.guest-row small{font-size:9px;color:var(--text-muted)}.guest-controls{display:flex;gap:4px;flex-wrap:wrap}.guest-controls button{border:1px solid var(--border);border-radius:4px;padding:5px 7px;background:var(--bg-surface);color:var(--text-primary);font-size:9px}.guest-panel{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.guest-action,.guest-close{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;background:#245c86;font-size:10px}.guest-close{background:#7f1d1d}.guest-panel small{font-size:9px;color:var(--text-muted)}.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
+.room-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px;background:var(--bg-surface);border-radius:4px}.phone-qr-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px;background:#fff;border-radius:6px;color:#111827}.phone-qr-card img{width:144px;height:144px;object-fit:contain;image-rendering:pixelated}.phone-qr-card div{display:grid;gap:5px;max-width:260px}.phone-qr-card strong{font-size:12px}.phone-qr-card small{font-size:10px;line-height:1.5;color:#475569}.room-code span{font:9px var(--font-editor);color:var(--text-muted)}.room-code strong{font:700 18px var(--font-editor);letter-spacing:.12em}.guest-roster{display:grid;gap:6px}.guest-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--border);border-radius:4px}.guest-row>div:first-child{display:grid;gap:3px}.guest-row strong{font-size:10px}.guest-row small{font-size:9px;color:var(--text-muted)}.guest-controls{display:flex;gap:4px;flex-wrap:wrap}.guest-controls button{border:1px solid var(--border);border-radius:4px;padding:5px 7px;background:var(--bg-surface);color:var(--text-primary);font-size:9px}.guest-panel{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.guest-action,.guest-close{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;background:#245c86;font-size:10px}.guest-close{background:#7f1d1d}.guest-panel small{font-size:9px;color:var(--text-muted)}.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
 </style>
