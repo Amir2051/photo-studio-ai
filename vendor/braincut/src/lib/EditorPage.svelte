@@ -427,7 +427,8 @@
 
 <style>
   .editor-app {
-    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--bg-deep);
@@ -456,7 +457,10 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 
   .rz {

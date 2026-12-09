@@ -63,18 +63,42 @@
   let guests = $state<Guest[]>([]);
   let roomSocket = $state<WebSocket | null>(null);
   let roomCode = $state('');
+  let roomHostToken = $state('');
   let guestToken = $state('');
   let guestInviteUrl = $state('');
   let guestQrCode = $state('');
   let roomStatus = $state('No production room open');
   let roomBusy = $state(false);
   let roomIceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const PRODUCTION_PHONE_SESSION_KEY = 'minu-studio-production-phone-camera-session-v1';
+
+  function persistProductionRoom() {
+    if (!roomCode || !roomHostToken) return;
+    try { localStorage.setItem(PRODUCTION_PHONE_SESSION_KEY, JSON.stringify({ roomCode, hostToken: roomHostToken, guestToken })); } catch { /* storage is optional */ }
+  }
+
+  function clearProductionRoomSession() {
+    try { localStorage.removeItem(PRODUCTION_PHONE_SESSION_KEY); } catch { /* storage is optional */ }
+    roomHostToken = '';
+  }
+
+  async function restoreProductionRoom() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PRODUCTION_PHONE_SESSION_KEY) || 'null');
+      if (!saved || typeof saved.roomCode !== 'string' || typeof saved.hostToken !== 'string' || typeof saved.guestToken !== 'string') return;
+      roomCode = saved.roomCode;
+      roomHostToken = saved.hostToken;
+      guestToken = saved.guestToken;
+      if (saved.guestToken) await updateGuestInviteQr();
+      void createProductionRoom({ roomCode: saved.roomCode, hostToken: saved.hostToken, guestToken: saved.guestToken });
+    } catch { /* unavailable or invalid browser storage */ }
+  }
 
   async function refresh() {
     try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
     catch { status = 'Could not list cameras. Check browser permissions.'; }
   }
-  onMount(() => { void refresh(); navigator.mediaDevices?.addEventListener?.('devicechange', refresh); });
+  onMount(() => { void refresh(); void restoreProductionRoom(); navigator.mediaDevices?.addEventListener?.('devicechange', refresh); });
   function release(source: Source) { source.stream.getTracks().forEach((t) => t.stop()); }
   function releaseAudio(mix: AudioMix | null) {
     if (!mix) return; mix.nodes.forEach((n) => { try { n.disconnect(); } catch {} });
@@ -87,7 +111,7 @@
   }
   onDestroy(() => {
     disposed = true; if (timer) clearInterval(timer);
-    stopBroadcast(); closeRoom();
+    stopBroadcast(); closeRoom(false, false, false);
     if (recorder && recorder.state !== 'inactive') { recorder.onstop = null; recorder.stop(); }
     recordingOutput?.getTracks().forEach((track) => track.stop()); recordingOutput = null;
     for (const stem of guestStems.values()) {
@@ -301,24 +325,33 @@
   }
   const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || 'https://every-frame-guest-signal.onrender.com').replace(/\/$/, '');
   function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/guest-signal/ws`; }
-  async function createProductionRoom() {
-    if (roomBusy || roomSocket) return; roomBusy = true; roomStatus = 'Creating private production room…';
+  async function createProductionRoom(saved?: { roomCode: string; hostToken: string; guestToken?: string }) {
+    if (roomBusy || roomSocket) return; roomBusy = true;
     try {
-      roomStatus = 'Contacting the secure guest-room service…';
-      // The health route is not CORS-enabled on the hosted signaling service. Creating
-      // the room directly uses its CORS-enabled endpoint and wakes an idle service too.
-      const response = await fetch(`${guestSignalBase}/api/guest-rooms`, {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || `Could not create room (HTTP ${response.status}). Try again in a few seconds if the service is waking.`);
-
-      const room = payload;
+      let room: { roomCode: string; hostToken: string; guestToken?: string };
+      if (saved) {
+        room = saved;
+        roomStatus = 'Reconnecting to saved production room…';
+      } else {
+        roomStatus = 'Creating private production room…';
+        roomStatus = 'Contacting the secure guest-room service…';
+        // The health route is not CORS-enabled on the hosted signaling service. Creating
+        // the room directly uses its CORS-enabled endpoint and wakes an idle service too.
+        const response = await fetch(`${guestSignalBase}/api/guest-rooms`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || `Could not create room (HTTP ${response.status}). Try again in a few seconds if the service is waking.`);
+        room = payload;
+      }
 
       roomCode = room.roomCode;
+      roomHostToken = room.hostToken;
+      guestToken = room.guestToken ?? guestToken;
+      persistProductionRoom();
 
       const socket = new WebSocket(`${roomSocketUrl()}?room=${encodeURIComponent(room.roomCode)}&role=host&token=${encodeURIComponent(room.hostToken)}`);
 
@@ -341,6 +374,7 @@
           socket.send(JSON.stringify({ type: 'invite-guests' }));
         } else if (message.type === 'guest-invite') {
           guestToken = message.guestToken;
+          persistProductionRoom();
           await updateGuestInviteQr();
           roomStatus = 'Room open · scan the QR code with any phone';
         } else if (message.type === 'guest-joined') {
@@ -365,9 +399,12 @@
           const label = message.status.replaceAll('-', ' ');
 
           updateGuest(message.guestId, { status: label });
-        } else if (message.type === 'error') roomStatus = message.message; else if (message.type === 'room-closed') {
+        } else if (message.type === 'error') {
+          roomStatus = message.message;
+          if (/Room not found|expired|Invalid host credentials/i.test(message.message)) closeRoom(false, false, true);
+        } else if (message.type === 'room-closed') {
           roomStatus = 'Room closed';
-          closeRoom(false);
+          closeRoom(false, false, true);
         }
       };
 
@@ -544,7 +581,7 @@
 
   let guestStatsTimer: ReturnType<typeof setInterval> | null = null;
 
-  function closeRoom(showStatus = true) {
+  function closeRoom(showStatus = true, closeRemote = true, clearSaved = true) {
     if (guestStatsTimer) clearInterval(guestStatsTimer);
 
     guestStatsTimer = null;
@@ -552,6 +589,7 @@
     for (const id of [...guestPeers.keys()]) removeRoomGuest(id);
 
     if (roomSocket) {
+      if (closeRemote && roomSocket.readyState === WebSocket.OPEN) roomSocket.send(JSON.stringify({ type: 'close-room' }));
       roomSocket.onclose = null;
       roomSocket.close();
       roomSocket = null;
@@ -561,6 +599,7 @@
     guestToken = '';
     guestInviteUrl = '';
     guestQrCode = '';
+    if (clearSaved) clearProductionRoomSession();
 
     if (showStatus) roomStatus = 'Production room closed';
   }
