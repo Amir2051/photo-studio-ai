@@ -90,7 +90,27 @@
   // Room records contain browser-native objects (WebSocket, timers, Maps, RTCPeerConnection).
   // Keep them raw; every UI-visible room change goes through patchRoom() and replaces the array.
   let productionRooms = $state.raw<ProductionRoom[]>([1, 2, 3, 4].map(initialRoom));
+  let roomVideoElements: (HTMLVideoElement | undefined)[] = [];
   const roomFor = (slot: number) => productionRooms.find((room) => room.slot === slot)!;
+  function roomSource(slot: number) {
+    const room = roomFor(slot);
+    const guest = room.guests.find((item) => item.status === 'Live') ?? room.guests[0];
+    return guest ? slots.find((source) => source.id === `guest-${slot}-${guest.id}`) : undefined;
+  }
+  $effect(() => {
+    const sources = slots;
+    const rooms = productionRooms;
+    for (const room of rooms) {
+      const guest = room.guests.find((item) => item.status === 'Live') ?? room.guests[0];
+      const source = guest ? sources.find((item) => item.id === `guest-${room.slot}-${guest.id}`) : undefined;
+      const video = roomVideoElements[room.slot - 1];
+      const stream = source?.stream ?? null;
+      if (video && video.srcObject !== stream) {
+        video.srcObject = stream;
+        if (stream) void video.play().catch(() => {});
+      }
+    }
+  });
   function patchRoom(slot: number, patch: Partial<ProductionRoom>) {
     productionRooms = productionRooms.map((room) => room.slot === slot ? { ...room, ...patch } : room);
   }
@@ -113,6 +133,12 @@
         void createProductionRoom(saved.slot, { roomCode: saved.roomCode, hostToken: saved.hostToken, guestToken: saved.guestToken });
       }
       if (legacy) { try { localStorage.removeItem(LEGACY_PRODUCTION_PHONE_SESSION_KEY); } catch {} }
+      // Keep all four camera bays ready so every bay always has its own pairing QR.
+      for (const room of productionRooms) {
+        if (!savedRooms.some((saved: { slot?: number }) => saved.slot === room.slot)) {
+          void createProductionRoom(room.slot);
+        }
+      }
     } catch { /* unavailable or invalid browser storage */ }
   }
 
@@ -772,78 +798,59 @@
   const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 </script>
 
-<section class="multi-studio" aria-label="Multicamera production studio">
-  <header><div><strong>Multicamera Production Studio</strong><small>Live switcher · program graphics · mixed recording</small></div><span class:recording>{recording?'● ON AIR / RECORDING':connected?'● SOURCES READY':'○ STANDBY'}</span></header>
-  <div class="program"><canvas bind:this={canvas} width="1920" height="1080"></canvas><div class="program-label">PROGRAM · {layout.toUpperCase()}</div></div>
-  <div class="source-grid">
-    {#each allSources() as source (source.id)}
-      <div class="source-card">
-        <button class:active={selected===source.id} class="source" onclick={()=>selected=source.id}><span>{source.name}</span><small>{source.video.videoWidth||'—'} × {source.video.videoHeight||'—'}</small><b>{selected===source.id?'PROGRAM':'PREVIEW'}</b></button>
-        <button class="source-audio" class:muted={!source.audioEnabled} aria-label={`${source.audioEnabled ? 'Mute' : 'Unmute'} ${source.name} audio`} aria-pressed={source.audioEnabled} onclick={()=>toggleSourceAudio(source.id)}>{source.audioEnabled ? 'AUDIO ON' : 'MUTED'}</button>
-        {#if !recording}<button class="remove-source" aria-label={`Remove ${source.name}`} onclick={()=>removeSource(source.id)}>×</button>{/if}
-      </div>
+<section class="multi-studio" aria-label="Four-camera live studio">
+  <header class="multicam-header"><div><strong>4-CAMERA LIVE STUDIO</strong><small>Four independent phone cameras · scan the QR in each bay to pair</small></div><span class:recording>{recording ? '● RECORDING' : productionRooms.every((room) => room.socket) ? '● FOUR PAIRING ROOMS READY' : '○ PREPARING CAMERAS'}</span></header>
+
+  <section class="four-camera-grid" aria-label="Four live camera and pairing bays" aria-live="polite">
+    {#each productionRooms as room (room.slot)}
+      <article class="camera-bay">
+        <div class="camera-bay-heading"><div><span class="camera-number">0{room.slot}</span><strong>CAMERA {room.slot}</strong></div><span class="bay-status" class:bay-live={!!roomSource(room.slot)}><i></i>{roomSource(room.slot) ? 'LIVE' : room.busy ? 'CONNECTING' : room.socket ? 'WAITING TO PAIR' : 'STARTING'}</span></div>
+        <div class="camera-bay-body">
+          <div class="camera-live-view">
+            <video bind:this={roomVideoElements[room.slot - 1]} autoplay muted playsinline></video>
+            {#if !roomSource(room.slot)}<div class="camera-empty"><span>◉</span><strong>CAMERA {room.slot} READY</strong><small>Scan the QR code to bring this phone live</small></div>{/if}
+            <span class="live-corner">CAM {room.slot}</span>
+          </div>
+          <div class="camera-pairing">
+            <div class="pairing-label">PAIR THIS CAMERA</div>
+            {#if room.qrCode}<img class="camera-qr" src={room.qrCode} alt={`Pairing QR code for camera ${room.slot}`}/>{:else}<div class="camera-qr camera-qr-wait">{room.busy ? 'Preparing…' : 'QR loading'}</div>{/if}
+            <strong class="camera-room-code">{room.roomCode || `CAM-${room.slot}`}</strong>
+            <small class="camera-pair-status">{room.status}</small>
+            <button class="camera-copy" onclick={() => copyGuestInvite(room.slot)} disabled={!room.guestToken}>Copy pairing link</button>
+          </div>
+        </div>
+        {#if room.guests.length > 0}
+          <div class="camera-bay-footer"><span>{room.guests[0].name}</span><span>{room.guests[0].quality}</span><button onclick={() => guestControl(room.slot, room.guests[0].id, 'kick')}>Disconnect</button></div>
+        {:else}
+          <div class="camera-bay-footer"><span>Waiting for camera {room.slot}</span><span>Private room</span></div>
+        {/if}
+      </article>
     {/each}
-    {#if allSources().length===0}<div class="empty">No live sources connected</div>{/if}
-  </div>
-  <div class="controls">
-    <label>
-      Add camera
-
-      <select
-        aria-label="Add camera"
-        value=""
-        onchange={(e) => addCamera(e.currentTarget.value)}
-      >
-        <option value="">Choose webcam…</option>
-
-        {#each cameras as camera}
-          <option
-            value={camera.deviceId}
-            disabled={slots.some((s) => s.deviceId === camera.deviceId)}
-          >{camera.label || 'Camera'}</option>
-        {/each}
-      </select>
-    </label>
-
-    <button
-      onclick={addScreen}
-      disabled={!!screen || recording}
-    >＋ Share screen</button>
-
-    <label>
-      Program layout
-
-      <select bind:value={layout}>
-        <option value="single">Single camera</option>
-        <option value="split">Side by side</option>
-        <option value="pip">Picture in picture</option>
-        <option value="quad">2 × 2 multiview</option>
-      </select>
-    </label>
-  </div>
-  <div class="graphics"><label>Lower-third title<input bind:value={title} maxlength="80" placeholder="Show title / speaker name"/></label><label>Subtitle<input bind:value={subtitle} maxlength="120" placeholder="Guest, role or topic"/></label></div>
-  <section class="guest-panel" aria-label="Connect phones as wireless cameras" aria-live="polite">
-    <div class="guest-panel-heading"><div><strong>FOUR INDEPENDENT PRODUCTION ROOMS</strong><small>Each room has its own private QR code, connection, and guest roster</small></div><span class="guest-state" class:guest-online={productionRooms.some((room) => room.guests.length > 0)}><i></i>{productionRooms.filter((room) => room.socket).length}/4 ROOMS OPEN</span></div>
-    <div class="production-room-grid">
-      {#each productionRooms as room (room.slot)}
-        <article class="production-room-card">
-          <div class="production-room-title"><strong>ROOM {room.slot}</strong><span class="guest-state" class:guest-online={room.guests.length > 0}><i></i>{room.socket ? (room.guests.length ? `${room.guests.length} CONNECTED` : 'ROOM OPEN') : room.busy ? 'STARTING' : 'CLOSED'}</span></div>
-          <small class="room-status">{room.status}</small>
-          {#if room.socket}
-            <div class="phone-invite-layout">
-              {#if room.qrCode}<img class="phone-qr" src={room.qrCode} alt={`Private QR invitation for production room ${room.slot}`}/>{:else}<div class="phone-qr qr-loading">Creating QR…</div>{/if}
-              <div class="phone-invite-copy"><div class="room-code"><span>ROOM {room.slot} · PRIVATE CODE</span><strong>{room.roomCode}</strong></div><ol class="phone-steps"><li><b>Scan this room’s QR code</b><small>Use the phone camera app to open the invitation.</small></li><li><b>Allow camera and microphone</b><small>Keep the guest page open on the phone.</small></li><li><b>Choose the phone feed</b><small>It appears in the Multicam source switcher.</small></li></ol><button class="guest-action" onclick={() => copyGuestInvite(room.slot)} disabled={!room.guestToken}>Copy Room {room.slot} invitation</button></div>
-            </div>
-            <div class="guest-roster">{#each room.guests as guest (guest.id)}<article class="guest-row"><div><strong>{guest.name}</strong><small>{guest.status} · {guest.quality}</small></div><div class="guest-controls"><button onclick={() => guestControl(room.slot,guest.id,guest.audioEnabled?'mute-audio':'enable-audio')}>{guest.audioEnabled?'Mute audio':'Enable audio'}</button><button onclick={() => guestControl(room.slot,guest.id,guest.videoEnabled?'disable-video':'enable-video')}>{guest.videoEnabled?'Pause video':'Resume video'}</button><button class="guest-close" onclick={() => guestControl(room.slot,guest.id,'kick')}>Remove</button></div></article>{/each}{#if room.guests.length===0}<small class="waiting-note">Waiting for a phone assigned to Room {room.slot}.</small>{/if}</div>
-            <button class="guest-close" onclick={() => closeRoom(room.slot)}>Close Room {room.slot}</button>
-          {:else}
-            <button class="guest-action" onclick={() => createProductionRoom(room.slot)} disabled={room.busy || recording}>{room.busy ? 'Preparing secure room…' : `＋ Create Room ${room.slot} QR connection`}</button>
-          {/if}
-        </article>
-      {/each}
-    </div>
-    <small class="guest-privacy">Each QR code is private to its room. Signaling carries connection metadata only; audio/video is sent over encrypted WebRTC. Some restrictive networks may require a TURN relay.</small>
   </section>
+
+  <div class="multicam-actions"><span>{productionRooms.filter((room) => !!roomSource(room.slot)).length} / 4 CAMERAS LIVE</span><span>Each QR pairs to its own camera bay</span>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop recording</button>{:else}<button class="record" onclick={startRecording} disabled={!connected}>● Record all live cameras</button>{/if}</div>
+
+  <details class="program-tools">
+    <summary>Program output, local cameras and advanced controls</summary>
+    <div class="program"><canvas bind:this={canvas} width="1920" height="1080"></canvas><div class="program-label">PROGRAM · {layout.toUpperCase()}</div></div>
+    <div class="source-grid">
+      {#each allSources() as source (source.id)}
+        <div class="source-card">
+          <button class:active={selected===source.id} class="source" onclick={()=>selected=source.id}><span>{source.name}</span><small>{source.video.videoWidth||'—'} × {source.video.videoHeight||'—'}</small><b>{selected===source.id?'PROGRAM':'PREVIEW'}</b></button>
+          <button class="source-audio" class:muted={!source.audioEnabled} aria-label={`${source.audioEnabled ? 'Mute' : 'Unmute'} ${source.name} audio`} aria-pressed={source.audioEnabled} onclick={()=>toggleSourceAudio(source.id)}>{source.audioEnabled ? 'AUDIO ON' : 'MUTED'}</button>
+          {#if !recording}<button class="remove-source" aria-label={`Remove ${source.name}`} onclick={()=>removeSource(source.id)}>×</button>{/if}
+        </div>
+      {/each}
+      {#if allSources().length===0}<div class="empty">No live sources connected</div>{/if}
+    </div>
+    <div class="controls">
+      <label>Add local camera<select aria-label="Add local camera" value="" onchange={(e) => addCamera(e.currentTarget.value)}><option value="">Choose webcam…</option>{#each cameras as camera}<option value={camera.deviceId} disabled={slots.some((s) => s.deviceId === camera.deviceId)}>{camera.label || 'Camera'}</option>{/each}</select></label>
+      <button onclick={addScreen} disabled={!!screen || recording}>＋ Share screen</button>
+      <label>Program layout<select bind:value={layout}><option value="single">Single camera</option><option value="split">Side by side</option><option value="pip">Picture in picture</option><option value="quad">2 × 2 multiview</option></select></label>
+    </div>
+    <div class="graphics"><label>Lower-third title<input bind:value={title} maxlength="80" placeholder="Show title / speaker name"/></label><label>Subtitle<input bind:value={subtitle} maxlength="120" placeholder="Guest, role or topic"/></label></div>
+  </details>
+  <footer><span>{status}</span><b>{clock(seconds)}</b>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop & add program to timeline</button>{:else}<button class="record" onclick={startRecording} disabled={!connected}>● Record program mix</button>{/if}</footer>
   <section class="broadcast" aria-label="Live broadcast output">
     <div class="broadcast-heading"><strong>LIVE BROADCAST · WHIP / WEBRTC</strong><span>{broadcastStatus}</span></div>
     <label>WHIP ingest endpoint<input bind:value={whipEndpoint} type="url" placeholder="https://stream.example.com/whip/…" autocomplete="off" spellcheck="false" disabled={broadcasting}/></label>
@@ -852,9 +859,12 @@
     {#if broadcasting}<div class="stream-stats"><span>VIDEO OUT <b>{bitrateKbps} kb/s</b></span><span>ENCODE <b>{streamFps} fps</b></span><span>ROUND TRIP <b>{latencyMs} ms</b></span></div>{/if}
     <small>Requires a WHIP-compatible HTTPS destination with browser CORS enabled (including exposed Location header). No stream key is stored in project files.</small>
   </section>
-  <footer><span>{status}</span><b>{clock(seconds)}</b>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop & add program to timeline</button>{:else}<button class="record" onclick={startRecording} disabled={!connected}>● Record program mix</button>{/if}</footer>
 </section>
 
 <style>
-.room-code{display:grid;gap:4px;padding:9px 11px;background:var(--bg-surface);border:1px solid var(--border);border-radius:7px}.room-code span{font:9px var(--font-editor);color:var(--text-muted);letter-spacing:.08em}.room-code strong{font:700 19px var(--font-editor);letter-spacing:.14em;color:var(--text-primary)}.guest-panel{display:grid;gap:12px;padding:14px;border:1px solid color-mix(in srgb,var(--accent) 38%,var(--border));border-radius:10px;background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 7%,var(--bg-elevated)),var(--bg-elevated) 55%)}.production-room-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.production-room-card{display:grid;align-content:start;gap:10px;min-width:0;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface)}.production-room-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.production-room-title>strong{font:700 11px var(--font-editor);letter-spacing:.08em}.room-status{min-height:28px;color:var(--text-muted);font-size:9px;line-height:1.4}.guest-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.guest-panel-heading>div{display:grid;gap:4px}.guest-panel-heading strong{font-size:12px;letter-spacing:.04em}.guest-panel-heading small,.guest-panel small{font-size:10px;line-height:1.45;color:var(--text-muted)}.guest-state{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--border);border-radius:999px;color:var(--text-muted);font:9px var(--font-editor);white-space:nowrap}.guest-state i{width:7px;height:7px;border-radius:50%;background:#a1a1aa}.guest-state.guest-online{color:#16a34a;border-color:#16a34a55}.guest-state.guest-online i{background:#22c55e}.phone-invite-layout{display:grid;grid-template-columns:156px minmax(0,1fr);gap:14px;align-items:center}.phone-qr{width:156px;height:156px;object-fit:contain;background:#fff;border-radius:9px;padding:7px}.qr-loading{display:grid;place-items:center;color:#475569;font-size:10px}.phone-invite-copy{display:grid;gap:10px;min-width:0}.phone-steps{display:grid;gap:8px;margin:0;padding-left:20px}.phone-steps li{padding-left:2px;font-size:10px}.phone-steps b{display:block;color:var(--text-primary)}.phone-steps small{display:block;margin-top:2px}.guest-roster{display:grid;gap:7px}.guest-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px;border:1px solid var(--border);border-radius:7px}.guest-row>div:first-child{display:grid;gap:4px}.guest-row strong{font-size:11px}.guest-row small{font-size:10px;color:var(--text-muted)}.guest-controls{display:flex;gap:6px;flex-wrap:wrap}.guest-controls button{min-height:34px;border:1px solid var(--border);border-radius:6px;padding:6px 9px;background:var(--bg-surface);color:var(--text-primary);font-size:10px}.guest-action,.guest-close{justify-self:start;min-height:40px;border:0;border-radius:7px;padding:9px 13px;color:white;background:#245c86;font-size:11px;font-weight:650}.guest-close{background:#7f1d1d}.waiting-note{padding:10px;border:1px dashed var(--border);border-radius:7px}.guest-privacy{font-size:9px!important}@media(max-width:760px){.production-room-grid{grid-template-columns:1fr}}@media(max-width:520px){.phone-invite-layout{grid-template-columns:1fr}.phone-qr{justify-self:center}.guest-panel-heading{align-items:flex-start;flex-direction:column}.guest-controls{width:100%}.guest-controls button{flex:1}}.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
+.multicam-header{align-items:flex-start}.multicam-header>div{display:grid;gap:5px}.multicam-header strong{font-size:15px;letter-spacing:.08em}.multicam-header small{font-size:10px;color:var(--text-muted)}
+.four-camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.camera-bay{display:grid;gap:9px;min-width:0;padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated)}.camera-bay-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.camera-bay-heading>div{display:flex;align-items:center;gap:8px}.camera-number{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;background:color-mix(in srgb,var(--accent) 16%,var(--bg-surface));color:var(--accent);font:700 11px var(--font-editor)}.camera-bay-heading strong{font-size:11px;letter-spacing:.08em}.bay-status{display:inline-flex;align-items:center;gap:6px;font:9px var(--font-editor);color:var(--text-muted)}.bay-status i{width:7px;height:7px;border-radius:50%;background:#a1a1aa}.bay-status.bay-live{color:#16a34a}.bay-status.bay-live i{background:#22c55e;box-shadow:0 0 8px #22c55e88}.camera-bay-body{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:10px;align-items:center}.camera-live-view{position:relative;min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:7px;background:#070b12}.camera-live-view video{display:block;width:100%;height:100%;object-fit:cover}.camera-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;color:#94a3b8;background:radial-gradient(ellipse at center,#172235,#070b12 72%)}.camera-empty>span{font-size:24px;color:#64748b}.camera-empty strong{font:700 10px var(--font-editor);letter-spacing:.08em;color:#e2e8f0}.camera-empty small{font-size:9px;line-height:1.35}.live-corner{position:absolute;left:7px;top:7px;padding:4px 6px;border-radius:4px;background:#111c;color:#fff;font:9px var(--font-editor)}.camera-pairing{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;text-align:center}.pairing-label{font:700 8px var(--font-editor);letter-spacing:.1em;color:var(--text-muted)}.camera-qr{display:block;width:106px;height:106px;object-fit:contain;padding:5px;border-radius:7px;background:#fff}.camera-qr-wait{display:grid;place-items:center;color:#64748b;font-size:9px}.camera-room-code{max-width:100%;overflow-wrap:anywhere;font:700 10px var(--font-editor);letter-spacing:.08em}.camera-pair-status{display:-webkit-box;min-height:25px;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:8px;line-height:1.3;color:var(--text-muted)}.camera-copy{width:100%;min-height:30px;padding:5px;border:1px solid var(--border);border-radius:5px;background:var(--bg-surface);color:var(--text-primary);font-size:9px}.camera-bay-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--border);font-size:9px;color:var(--text-muted)}.camera-bay-footer button{border:0;background:transparent;color:#ef8585;font-size:9px}.multicam-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 2px;border-top:1px solid var(--border);font:9px var(--font-editor);color:var(--text-muted)}.multicam-actions>span:first-child{font-weight:700;color:var(--text-primary)}.multicam-actions button{margin-left:auto}.program-tools{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg-elevated)}.program-tools summary{cursor:pointer;font-size:10px;font-weight:650;color:var(--text-secondary)}.program-tools[open]{display:grid;gap:10px;padding-top:12px}.program-tools .program{max-height:220px}.program-tools .source-grid{margin-top:2px}
+@media(max-width:760px){.four-camera-grid{grid-template-columns:1fr}.camera-bay-body{grid-template-columns:minmax(0,1fr) 118px}}
+@media(max-width:430px){.camera-bay-body{grid-template-columns:minmax(0,1fr) 100px;gap:7px}.camera-qr{width:88px;height:88px}.camera-empty small{font-size:8px}}
+.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
 </style>
