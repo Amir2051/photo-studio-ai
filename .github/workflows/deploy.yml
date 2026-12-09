@@ -44,6 +44,9 @@ jobs:
           test -s public/video-studio/index.html
           grep -R -q 'CLIP ACTIONS' public/video-studio/_app/immutable
           grep -R -q 'PRODUCER AUDIO DESK' public/video-studio/_app/immutable
+          grep -R -q 'ADD A PHONE CAMERA' public/video-studio/_app/immutable
+          grep -R -q 'Use a phone camera' public/video-studio/_app/immutable
+          grep -q 'Private invitation loaded' public/video-studio/guest.html
       - name: Copy custom-domain CNAME into the Pages artifact
         run: cp CNAME dist/CNAME
       - name: Add SPA fallback for client-side routes
