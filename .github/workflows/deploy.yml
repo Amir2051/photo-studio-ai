@@ -44,7 +44,7 @@ jobs:
           test -s public/video-studio/index.html
           grep -R -q 'CLIP ACTIONS' public/video-studio/_app/immutable
           grep -R -q 'PRODUCER AUDIO DESK' public/video-studio/_app/immutable
-          grep -R -q 'ADD A PHONE CAMERA' public/video-studio/_app/immutable
+          grep -R -q 'Live camera' public/video-studio/_app/immutable
           grep -R -q 'ADD A NEW DEVICE' public/video-studio/_app/immutable
           grep -R -q 'Generate QR code' public/video-studio/_app/immutable
           grep -R -q 'Contacting the secure phone camera service' public/video-studio/_app/immutable
