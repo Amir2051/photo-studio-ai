@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -37,5 +37,8 @@ if (!existsSync(path.join(editorBuild, 'index.html'))) {
 }
 
 mkdirSync(path.dirname(publishedEditor), { recursive: true });
+// Remove stale hashed chunks before copying the current build. Keeping old chunks
+// can retain obsolete code and cause the published bundle to grow on every build.
+rmSync(publishedEditor, { recursive: true, force: true });
 cpSync(editorBuild, publishedEditor, { recursive: true });
 console.log('Synced vendor/braincut/build into public/video-studio.');

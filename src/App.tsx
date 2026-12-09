@@ -7,11 +7,13 @@ const AudioStudio = React.lazy(() => import('./pages/AudioStudio'));
 const Cull = React.lazy(() => import('./pages/Cull'));
 const Gallery = React.lazy(() => import('./pages/Gallery'));
 const Privacy = React.lazy(() => import('./pages/Privacy'));
+const DevicePair = React.lazy(() => import('./pages/DevicePair'));
 
 export default function App(): React.JSX.Element {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/device-pair" element={<React.Suspense fallback={<main className="auth-screen"><p className="auth-muted">Loading device pairing…</p></main>}><DevicePair /></React.Suspense>} />
         <Route
           path="/cull"
           element={

@@ -41,6 +41,7 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         '/api/guest-rooms': { target: env.GUEST_SIGNAL_PROXY_TARGET || 'http://127.0.0.1:18788', changeOrigin: false },
+        '/api/devices': { target: env.GUEST_SIGNAL_PROXY_TARGET || 'http://127.0.0.1:18788', changeOrigin: false },
         '/guest-signal': { target: env.GUEST_SIGNAL_PROXY_TARGET || 'http://127.0.0.1:18788', changeOrigin: false, ws: true, rewrite: (path) => path.replace(/^\/guest-signal/, '') },
         '/api/ai': {
           target: env.AI_GATEWAY_PROXY_TARGET || 'http://127.0.0.1:18787',

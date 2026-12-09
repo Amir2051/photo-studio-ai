@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { getSupabaseAccessToken, getSupabaseUser } from '../lib/supabase';
+import { getSupabaseStudioAuth } from '../lib/supabase';
+import DeviceManager from './DeviceManager';
 
 type VideoStudioFrameProps = {
   onBack: () => void;
@@ -15,13 +16,12 @@ export default function VideoStudioFrame({ onBack }: VideoStudioFrameProps): Rea
       if (!frame?.contentWindow || event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
       if (event.data?.type !== 'studio-auth-token-request' || typeof event.data.requestId !== 'string') return;
       try {
-        const token = await getSupabaseAccessToken();
-        const user = await getSupabaseUser();
+        const auth = await getSupabaseStudioAuth();
         frame.contentWindow.postMessage({
           type: 'studio-auth-token-response',
           requestId: event.data.requestId,
-          token,
-          user: user ? { id: user.id, email: user.email ?? '' } : null,
+          token: auth?.token ?? null,
+          user: auth ? { id: auth.user.id, email: auth.user.email ?? '' } : null,
         }, event.origin);
       } catch {
         frame.contentWindow.postMessage({
@@ -43,6 +43,7 @@ export default function VideoStudioFrame({ onBack }: VideoStudioFrameProps): Rea
 ← Photo workspace
         </button>
         <span className="video-studio-frame-brand">MINU STUDIO <i>/</i> VIDEO STUDIO</span>
+        <DeviceManager />
         <span className="video-studio-frame-local"><i /> LOCAL MEDIA</span>
       </header>
       <iframe

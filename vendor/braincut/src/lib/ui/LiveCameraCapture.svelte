@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { getStudioAuth } from './studioAuth';
   import { resolve } from '$app/paths';
   import QRCode from 'qrcode';
   import { get } from 'svelte/store';
@@ -193,10 +194,11 @@
       phoneRoomStatus = 'Contacting the secure phone camera service…';
       // The health route does not expose CORS headers. The room-creation endpoint does,
       // and its POST also wakes an idle signaling service, so create the room directly.
+      const auth = await getStudioAuth();
       const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, {
         method: 'POST',
         cache: 'no-store',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.token}` },
         body: '{}',
       });
       const payload = await response.json().catch(() => ({}));
