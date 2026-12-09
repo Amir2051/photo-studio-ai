@@ -6,7 +6,6 @@
   import { recordingFile } from '#lib/media/recording.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import { importFiles } from '#lib/media/import.ts';
-  import { wakeGuestSignal } from '#lib/guestSignal.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { addTrack, canPlace, placeClips } from '#lib/project/ops.ts';
   import { activeSequence, editSequence } from '#lib/project/store.ts';
@@ -150,9 +149,9 @@
     phoneInviteUrl = '';
     phoneGuestToken = '';
     try {
-      await wakeGuestSignal(`${phoneSignalBase}/health`, {
-        onWaiting: () => { phoneRoomStatus = 'Waking the phone connection service…'; },
-      });
+      phoneRoomStatus = 'Contacting the secure phone camera service…';
+      // The health route does not expose CORS headers. The room-creation endpoint does,
+      // and its POST also wakes an idle signaling service, so create the room directly.
       const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, {
         method: 'POST',
         cache: 'no-store',

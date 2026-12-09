@@ -11,7 +11,6 @@
   import { addTrack, canPlace, placeClips } from '#lib/project/ops.ts';
   import { activeSequence, editSequence } from '#lib/project/store.ts';
   import { addToast, playhead, selection } from '#lib/stores/app.ts';
-  import { wakeGuestSignal } from '#lib/guestSignal.ts';
   import type { Sequence, Track, TrackKind } from '#lib/project/types.ts';
 
   type Source = { id: string; name: string; deviceId: string; stream: MediaStream; video: HTMLVideoElement; audioEnabled: boolean };
@@ -305,15 +304,19 @@
   async function createProductionRoom() {
     if (roomBusy || roomSocket) return; roomBusy = true; roomStatus = 'Creating private production room…';
     try {
-      const healthUrl = guestSignalBase ? `${guestSignalBase}/health` : `${location.origin}/guest-signal/health`;
-      await wakeGuestSignal(healthUrl, {
-        onWaiting: () => { roomStatus = 'Waking the guest-room service. If it has been idle, this can take about a minute…'; },
+      roomStatus = 'Contacting the secure guest-room service…';
+      // The health route is not CORS-enabled on the hosted signaling service. Creating
+      // the room directly uses its CORS-enabled endpoint and wakes an idle service too.
+      const response = await fetch(`${guestSignalBase}/api/guest-rooms`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
       });
-      roomStatus = 'Guest-room service ready · creating private room…';
-      const response = await fetch(`${guestSignalBase}/api/guest-rooms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-      if (!response.ok) throw new Error((await response.json()).error || 'Could not create room.');
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `Could not create room (HTTP ${response.status}). Try again in a few seconds if the service is waking.`);
 
-      const room = await response.json();
+      const room = payload;
 
       roomCode = room.roomCode;
 

@@ -47,6 +47,8 @@ jobs:
           grep -R -q 'ADD A PHONE CAMERA' public/video-studio/_app/immutable
           grep -R -q 'ADD A NEW DEVICE' public/video-studio/_app/immutable
           grep -R -q 'Generate QR code' public/video-studio/_app/immutable
+          grep -R -q 'Contacting the secure phone camera service' public/video-studio/_app/immutable
+          grep -R -q 'Contacting the secure guest-room service' public/video-studio/_app/immutable
           grep -R -q 'Connect phone camera' public/video-studio/_app/immutable
           grep -q 'Private invitation loaded' public/video-studio/guest.html
       - name: Copy custom-domain CNAME into the Pages artifact
