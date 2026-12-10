@@ -7,6 +7,7 @@
   import { recordingFile } from '#lib/media/recording.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import { resolveWhipSessionUrl } from '#lib/media/whip-session.ts';
+  import { resolveWhepSessionUrl } from '#lib/media/whep-session.ts';
   import { importFiles } from '#lib/media/import.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { addTrack, canPlace, placeClips } from '#lib/project/ops.ts';
@@ -58,6 +59,13 @@
   let disposed = false;
   let whipEndpoint = $state('');
   let whipToken = $state('');
+  let whepEndpoint = $state('');
+  let whepToken = $state('');
+  let viewerStatus = $state('Not connected');
+  let viewerVideo: HTMLVideoElement;
+  let viewerPeer = $state.raw<RTCPeerConnection | null>(null);
+  let whepSessionUrl = '';
+  let whepSessionOrigin = '';
   let broadcasting = $state(false);
   let broadcastStatus = $state('Not connected');
   let peer: RTCPeerConnection | null = null;
@@ -173,6 +181,7 @@
   onDestroy(() => {
     disposed = true; if (timer) clearInterval(timer);
     stopBroadcast();
+    stopWhepViewer();
     for (const room of productionRooms) closeRoom(room.slot, false, false, false);
     if (recorder && recorder.state !== 'inactive') { recorder.onstop = null; recorder.stop(); }
     recordingOutput?.getTracks().forEach((track) => track.stop()); recordingOutput = null;
@@ -607,6 +616,95 @@
     }
   }
 
+  function selectMediaMTXDestination() {
+    const base = 'https://stream.safenestt.com/studio-live';
+    whipEndpoint = `${base}/whip`;
+    whepEndpoint = `${base}/whep`;
+    broadcastStatus = 'MediaMTX destination selected. Server DNS and TLS must be ready before going live.';
+    viewerStatus = 'MediaMTX viewer endpoint selected.';
+  }
+
+  async function startWhepViewer() {
+    if (viewerPeer) return;
+    const endpoint = whepEndpoint.trim();
+    if (!/^https:\/\//i.test(endpoint)) {
+      viewerStatus = 'Enter a secure HTTPS WHEP playback endpoint.';
+      return;
+    }
+
+    try {
+      viewerStatus = 'Connecting to live stream…';
+      const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
+      viewerPeer = pc;
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.ontrack = (event) => {
+        if (!viewerVideo) return;
+        const stream = event.streams[0] ?? new MediaStream([event.track]);
+        viewerVideo.srcObject = stream;
+        void viewerVideo.play().catch(() => {});
+      };
+      pc.onconnectionstatechange = () => {
+        if (viewerPeer !== pc) return;
+        if (pc.connectionState === 'connected') viewerStatus = 'Live · MediaMTX WebRTC connected';
+        else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          viewerStatus = `Viewer connection ${pc.connectionState}.`;
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await waitForIce(pc);
+      const headers: Record<string, string> = { 'Content-Type': 'application/sdp', 'Accept': 'application/sdp' };
+      if (whepToken.trim()) headers.Authorization = `Bearer ${whepToken.trim()}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: pc.localDescription?.sdp ?? offer.sdp,
+        redirect: 'error'
+      });
+      if (!response.ok) throw new Error(`WHEP server returned HTTP ${response.status}. Check stream availability, token and CORS settings.`);
+      const location = response.headers.get('Location');
+      if (!location) throw new Error('WHEP server did not expose its session Location header.');
+      const session = resolveWhepSessionUrl(endpoint, location);
+      whepSessionUrl = session.url;
+      whepSessionOrigin = session.origin;
+      const answer = await response.text();
+      if (!answer.startsWith('v=0')) throw new Error('The streaming service returned an invalid WHEP SDP answer.');
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+      viewerStatus = 'WHEP session accepted · waiting for media…';
+    } catch (error) {
+      const message = error instanceof Error
+        ? (error.message.includes('Failed to fetch') ? 'Could not reach MediaMTX. Verify HTTPS, WHEP endpoint and CORS.' : error.message)
+        : 'Could not connect to the MediaMTX viewer.';
+      stopWhepViewer(true);
+      viewerStatus = message;
+    }
+  }
+
+  function stopWhepViewer(sendDelete = true) {
+    if (sendDelete && whepSessionUrl && whepSessionOrigin) {
+      const sessionUrl = new URL(whepSessionUrl);
+      if (sessionUrl.protocol === 'https:' && sessionUrl.origin === whepSessionOrigin) {
+        const headers: Record<string, string> = {};
+        if (whepToken.trim()) headers.Authorization = `Bearer ${whepToken.trim()}`;
+        void fetch(sessionUrl.toString(), { method: 'DELETE', headers, keepalive: true }).catch(() => {});
+      }
+    }
+    whepSessionUrl = '';
+    whepSessionOrigin = '';
+    if (viewerPeer) {
+      viewerPeer.onconnectionstatechange = null;
+      viewerPeer.ontrack = null;
+      viewerPeer.close();
+      viewerPeer = null;
+    }
+    if (viewerVideo) {
+      viewerVideo.srcObject = null;
+    }
+    if (!disposed) viewerStatus = 'Not connected';
+  }
+
   async function startBroadcast() {
     if (broadcasting || !allSources().length) return;
     const endpoint = whipEndpoint.trim();
@@ -935,11 +1033,19 @@
   <footer><span>{status}</span><b>{clock(seconds)}</b>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop & add program to timeline</button>{:else}<button class="record" onclick={startRecording} disabled={!availableCameraSources().length || recordingStarting}>{recordingStarting ? 'Preparing cameras…' : '● Record all cameras + program'}</button>{/if}</footer>
   <section class="broadcast" aria-label="Live broadcast output">
     <div class="broadcast-heading"><strong>LIVE BROADCAST · WHIP / WEBRTC</strong><span>{broadcastStatus}</span></div>
-    <label>WHIP ingest endpoint<input bind:value={whipEndpoint} type="url" placeholder="https://stream.example.com/whip/…" autocomplete="off" spellcheck="false" disabled={broadcasting}/></label>
-    <label>Bearer token <small>Optional · session only · never saved in project</small><input bind:value={whipToken} type="password" placeholder="Paste streaming access token" autocomplete="new-password" disabled={broadcasting}/></label>
+    <div class="broadcast-presets"><button type="button" class="preset" onclick={selectMediaMTXDestination} disabled={broadcasting}>Use MediaMTX · OVH</button><small>Pre-fills the SafeNestT streaming host and the studio-live stream path.</small></div>
+    <label>WHIP ingest endpoint<input bind:value={whipEndpoint} type="url" placeholder="https://stream.example.com/stream/whip" autocomplete="off" spellcheck="false" disabled={broadcasting}/></label>
+    <label>Publisher bearer token <small>Optional · session only · never saved in project</small><input bind:value={whipToken} type="password" placeholder="Paste publisher token (user:password or JWT)" autocomplete="new-password" disabled={broadcasting}/></label>
     {#if broadcasting}<button class="end-broadcast" onclick={()=>stopBroadcast()}>■ End broadcast</button>{:else}<button class="go-live" onclick={startBroadcast} disabled={!connected||!whipEndpoint.trim()}>● Go live</button>{/if}
     {#if broadcasting}<div class="stream-stats"><span>VIDEO OUT <b>{bitrateKbps} kb/s</b></span><span>ENCODE <b>{streamFps} fps</b></span><span>ROUND TRIP <b>{latencyMs} ms</b></span></div>{/if}
-    <small>Requires a WHIP-compatible HTTPS destination with browser CORS enabled (including exposed Location header). No stream key is stored in project files.</small>
+    <small>Publishes the filtered program mix. Individual camera recordings stay local. The MediaMTX publisher and viewer permissions should use separate credentials.</small>
+    <div class="broadcast-divider"></div>
+    <div class="broadcast-heading"><strong>REMOTE VIEWER · WHEP</strong><span>{viewerStatus}</span></div>
+    <label>WHEP playback endpoint<input bind:value={whepEndpoint} type="url" placeholder="https://stream.example.com/stream/whep" autocomplete="off" spellcheck="false" disabled={!!viewerPeer}/></label>
+    <label>Viewer bearer token <small>Separate read-only permission · session only</small><input bind:value={whepToken} type="password" placeholder="Paste viewer token" autocomplete="new-password" disabled={!!viewerPeer}/></label>
+    <video class="remote-viewer" bind:this={viewerVideo} autoplay playsinline controls></video>
+    {#if viewerPeer}<button class="end-broadcast" onclick={()=>stopWhepViewer()}>■ Disconnect viewer</button>{:else}<button class="go-live" onclick={startWhepViewer} disabled={!whepEndpoint.trim()}>▶ Watch live stream</button>{/if}
+    <small>Viewer connects directly to the MediaMTX WHEP endpoint. Browser CORS must allow this Studio origin and expose the Location response header.</small>
   </section>
 </section>
 
@@ -950,5 +1056,5 @@
 .four-camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.camera-bay{display:grid;gap:9px;min-width:0;padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated)}.camera-bay-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.camera-bay-heading>div{display:flex;align-items:center;gap:8px}.camera-number{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;background:color-mix(in srgb,var(--accent) 16%,var(--bg-surface));color:var(--accent);font:700 11px var(--font-editor)}.camera-bay-heading strong{font-size:11px;letter-spacing:.08em}.bay-status{display:inline-flex;align-items:center;gap:6px;font:9px var(--font-editor);color:var(--text-muted)}.bay-status i{width:7px;height:7px;border-radius:50%;background:#a1a1aa}.bay-status.bay-live{color:#16a34a}.bay-status.bay-live i{background:#22c55e;box-shadow:0 0 8px #22c55e88}.camera-bay-body{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:10px;align-items:center}.camera-live-view{position:relative;min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:7px;background:#070b12}.camera-live-view video{display:block;width:100%;height:100%;object-fit:cover}.camera-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;color:#94a3b8;background:radial-gradient(ellipse at center,#172235,#070b12 72%)}.camera-empty>span{font-size:24px;color:#64748b}.camera-empty strong{font:700 10px var(--font-editor);letter-spacing:.08em;color:#e2e8f0}.camera-empty small{font-size:9px;line-height:1.35}.live-corner{position:absolute;left:7px;top:7px;padding:4px 6px;border-radius:4px;background:#111c;color:#fff;font:9px var(--font-editor)}.camera-pairing{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;text-align:center}.pairing-label{font:700 8px var(--font-editor);letter-spacing:.1em;color:var(--text-muted)}.camera-qr{display:block;width:106px;height:106px;object-fit:contain;padding:5px;border-radius:7px;background:#fff}.camera-qr-wait{display:grid;place-items:center;color:#64748b;font-size:9px}.camera-room-code{max-width:100%;overflow-wrap:anywhere;font:700 10px var(--font-editor);letter-spacing:.08em}.camera-pair-status{display:-webkit-box;min-height:25px;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;font-size:8px;line-height:1.3;color:var(--text-muted)}.camera-send,.camera-copy{width:100%;min-height:30px;padding:5px;border:1px solid var(--border);border-radius:5px;font-size:9px}.camera-send{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}.camera-copy{background:var(--bg-surface);color:var(--text-primary)}.camera-send:disabled,.camera-copy:disabled{opacity:.45;cursor:not-allowed}.camera-bay-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--border);font-size:9px;color:var(--text-muted)}.camera-bay-footer button{border:0;background:transparent;color:#ef8585;font-size:9px}.multicam-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 2px;border-top:1px solid var(--border);font:9px var(--font-editor);color:var(--text-muted)}.multicam-actions>span:first-child{font-weight:700;color:var(--text-primary)}.multicam-actions button{margin-left:auto}.program-tools{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg-elevated)}.program-tools summary{cursor:pointer;font-size:10px;font-weight:650;color:var(--text-secondary)}.program-tools[open]{display:grid;gap:10px;padding-top:12px}.program-tools .program{max-height:220px}.program-tools .source-grid{margin-top:2px}
 @media(max-width:760px){.four-camera-grid{grid-template-columns:1fr}.camera-bay-body{grid-template-columns:minmax(0,1fr) 118px}}
 @media(max-width:430px){.camera-bay-body{grid-template-columns:minmax(0,1fr) 100px;gap:7px}.camera-qr{width:88px;height:88px}.camera-empty small{font-size:8px}}
-.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
+.broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-presets{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.broadcast .preset{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary)}.broadcast-divider{height:1px;background:var(--border);margin:5px 0}.remote-viewer{width:100%;max-height:360px;aspect-ratio:16/9;object-fit:contain;background:#05070b;border-radius:5px}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
 </style>
