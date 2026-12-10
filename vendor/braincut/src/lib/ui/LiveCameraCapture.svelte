@@ -194,11 +194,19 @@
       phoneRoomStatus = 'Contacting the secure phone camera service…';
       // The health route does not expose CORS headers. The room-creation endpoint does,
       // and its POST also wakes an idle signaling service, so create the room directly.
-      const auth = await getStudioAuth();
+      // The editor is also published as a standalone route. In that mode there
+      // is no parent Studio shell to provide an auth token; the signaling service
+      // intentionally supports short-lived, origin-restricted guest rooms without
+      // an account token. Preserve account ownership when embedded in the shell.
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (window.parent !== window) {
+        const auth = await getStudioAuth();
+        headers.authorization = `Bearer ${auth.token}`;
+      }
       const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, {
         method: 'POST',
         cache: 'no-store',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.token}` },
+        headers,
         body: '{}',
       });
       const payload = await response.json().catch(() => ({}));
