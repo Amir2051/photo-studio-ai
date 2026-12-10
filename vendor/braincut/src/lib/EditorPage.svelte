@@ -87,8 +87,8 @@
     { id: 'audio-mixer', label: 'Audio Mixer' },
     { id: 'record', label: 'Record' },
     { id: 'analysis', label: 'Analysis' },
-    { id: 'multicam', label: 'Multicam' },
-    { id: 'production', label: 'Production' }
+    { id: 'multicam', label: 'Multicam Studio' },
+    { id: 'production', label: 'Multicam Edit' }
   ];
 
   // Tools opened deliberately stay put when a timeline clip is selected.
@@ -340,9 +340,9 @@
               onPhonePairingStarted={() => (phonePairingRequested = false)} />
           {:else if $leftPanelTab === 'analysis'}
             <LocalAudioAnalysis clips={analysisClips} media={$project?.media ?? []} fps={$activeSequence?.fps ?? 30} />
-          {:else if $leftPanelTab === 'production'}
-            <MultiCameraStudio />
           {:else if $leftPanelTab === 'multicam'}
+            <MultiCameraStudio />
+          {:else if $leftPanelTab === 'production'}
             <MulticamEditor />
           {:else}
             <AudioMixer />
