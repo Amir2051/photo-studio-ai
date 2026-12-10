@@ -199,9 +199,13 @@
       // intentionally supports short-lived, origin-restricted guest rooms without
       // an account token. Preserve account ownership when embedded in the shell.
       const headers: Record<string, string> = { 'content-type': 'application/json' };
-      if (window.parent !== window) {
+      try {
         const auth = await getStudioAuth();
         headers.authorization = `Bearer ${auth.token}`;
+      } catch {
+        // A standalone editor (or an iframe without the Studio shell) has no
+        // parent token provider. The signaling endpoint supports anonymous,
+        // origin-restricted rooms; use that path instead of blocking QR creation.
       }
       const response = await fetch(`${phoneSignalBase}/api/guest-rooms`, {
         method: 'POST',
