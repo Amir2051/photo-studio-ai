@@ -539,13 +539,13 @@
     <label>Camera
       <select aria-label="Camera input" bind:value={cameraId} disabled={connected}>
         {#if cameras.length === 0}<option value="">Default camera</option>{/if}
-        {#each cameras as camera (camera.deviceId)}<option value={camera.deviceId}>{camera.label || 'Camera'}</option>{/each}
+        {#each cameras as camera, i (`camera-${i}`)}<option value={camera.deviceId}>{camera.label || 'Camera'}</option>{/each}
       </select>
     </label>
     <label>Microphone
       <select aria-label="Camera microphone" bind:value={microphoneId} disabled={connected || !includeAudio}>
         {#if microphones.length === 0}<option value="">Default microphone</option>{/if}
-        {#each microphones as microphone (microphone.deviceId)}<option value={microphone.deviceId}>{microphone.label || 'Microphone'}</option>{/each}
+        {#each microphones as microphone, i (`microphone-${i}`)}<option value={microphone.deviceId}>{microphone.label || 'Microphone'}</option>{/each}
       </select>
     </label>
     <label class="audio-toggle"><input type="checkbox" bind:checked={includeAudio} disabled={connected}/> Include audio</label>
