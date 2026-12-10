@@ -15,9 +15,23 @@
   import type { Sequence, Track, TrackKind } from '#lib/project/types.ts';
 
   type Source = { id: string; name: string; deviceId: string; stream: MediaStream; video: HTMLVideoElement; audioEnabled: boolean };
+  type CameraLook = { preset: string; brightness: number; contrast: number; saturation: number; warmth: number; grayscale: number };
+  type CameraCapture = { sourceId: string; name: string; index: number; recorder: MediaRecorder; chunks: Blob[]; output: MediaStream; ownedTracks: MediaStreamTrack[]; canvas: HTMLCanvasElement };
+  const DEFAULT_LOOK: CameraLook = { preset: 'custom', brightness: 1, contrast: 1, saturation: 1, warmth: 0, grayscale: 0 };
+  const LOOK_PRESETS: Record<string, CameraLook> = {
+    natural: { preset: 'natural', brightness: 1, contrast: 1, saturation: 1, warmth: 0, grayscale: 0 },
+    warm: { preset: 'warm', brightness: 1.04, contrast: 1.04, saturation: 1.08, warmth: 0.18, grayscale: 0 },
+    cool: { preset: 'cool', brightness: 1.02, contrast: 1.06, saturation: 0.94, warmth: 0, grayscale: 0 },
+    cinematic: { preset: 'cinematic', brightness: 0.98, contrast: 1.16, saturation: 0.82, warmth: 0.08, grayscale: 0 },
+    vivid: { preset: 'vivid', brightness: 1.03, contrast: 1.12, saturation: 1.35, warmth: 0, grayscale: 0 },
+    vintage: { preset: 'vintage', brightness: 1.04, contrast: 0.92, saturation: 0.78, warmth: 0.32, grayscale: 0 },
+    mono: { preset: 'mono', brightness: 1.02, contrast: 1.08, saturation: 0, warmth: 0, grayscale: 1 },
+  };
   let cameras = $state<MediaDeviceInfo[]>([]);
   let slots = $state.raw<Source[]>([]);
   let selected = $state('');
+  let lookSourceId = $state('');
+  let cameraLooks = $state<Record<string, CameraLook>>({});
   let layout = $state<'single'|'split'|'pip'|'quad'>('single');
   let title = $state('');
   let subtitle = $state('');
@@ -25,14 +39,15 @@
   let canvas: HTMLCanvasElement;
   let connected = $state(false);
   let recording = $state(false);
-  let recordingStarting = false;
-  let recordingSession = 0;
+  let recordingStarting = $state(false);
   type RecordingAnchor = { sequenceId: string; start: number; fps: number; capturedAt: number };
   let recordingAnchor: RecordingAnchor | null = null;
   let seconds = $state(0);
   let status = $state('Connect up to four cameras, then choose a program view.');
   let frame = 0;
+  let lastPreviewFrameAt = 0;
   let recorder: MediaRecorder | null = null;
+  let cameraCaptures: CameraCapture[] = [];
   let recordingOutput: MediaStream | null = null;
   let chunks: Blob[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -40,8 +55,6 @@
   type AudioMix = { context: AudioContext; stream: MediaStream; nodes: MediaStreamAudioSourceNode[]; gains: Map<string, GainNode> };
   let recordingAudioMix: AudioMix | null = null;
   let broadcastAudioMix: AudioMix | null = null;
-  type GuestStem = { recorder: MediaRecorder; chunks: Blob[]; output: MediaStream; mix: AudioMix; name: string };
-  let guestStems = new Map<string, GuestStem>();
   let disposed = false;
   let whipEndpoint = $state('');
   let whipToken = $state('');
@@ -163,16 +176,13 @@
     for (const room of productionRooms) closeRoom(room.slot, false, false, false);
     if (recorder && recorder.state !== 'inactive') { recorder.onstop = null; recorder.stop(); }
     recordingOutput?.getTracks().forEach((track) => track.stop()); recordingOutput = null;
-    for (const stem of guestStems.values()) {
-      stem.recorder.onstop = null;
-      if (stem.recorder.state !== 'inactive') { try { stem.recorder.stop(); } catch {} }
-      stem.output.getTracks().forEach((track) => track.stop()); releaseAudio(stem.mix);
-    }
-    guestStems.clear();
+    for (const capture of cameraCaptures) { if (capture.recorder.state !== 'inactive') { capture.recorder.onstop = null; try { capture.recorder.stop(); } catch {} } capture.ownedTracks.forEach((track) => track.stop()); }
+    cameraCaptures = [];
     teardown(); navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
   });
 
   async function addCamera(deviceId: string) {
+    if (recording || recordingStarting) return;
     if (!deviceId || slots.filter((s) => s.id.startsWith('cam-')).length >= 4 || slots.some((s) => s.deviceId === deviceId)) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia(buildCameraConstraints({ deviceId, width: 1920, height: 1080, frameRate: 30, audio: true }));
@@ -183,8 +193,10 @@
       videoTrack?.addEventListener('ended', () => {
         const active = slots.find((item) => item.id === source.id);
         if (!active) return;
+        stopCameraCapture(source.id);
         release(active);
         slots = slots.filter((item) => item.id !== source.id);
+        if (lookSourceId === source.id) lookSourceId = allSources()[0]?.id ?? '';
         if (selected === source.id) selected = allSources()[0]?.id ?? '';
         connected = allSources().length > 0;
         status = `${source.name} disconnected. Reconnect it from Add camera.`;
@@ -192,7 +204,7 @@
         else { cancelAnimationFrame(frame); if (recording) stopRecording(); }
         void refresh();
       });
-      slots = [...slots, source]; if (!selected) selected = source.id;
+      slots = [...slots, source]; if (!selected) selected = source.id; if (!lookSourceId) lookSourceId = source.id;
       connected = true; status = `${slots.length} camera source${slots.length === 1 ? '' : 's'} connected.`; startPreview();
     } catch (e) { status = cameraInputErrorMessage(e); }
   }
@@ -208,16 +220,34 @@
   }
 
   function allSources() { return [...slots, ...screen ? [screen] : []]; }
+  function availableCameraSources() { return allSources().filter((source) => source.id !== 'screen' && source.stream.getVideoTracks().some((track) => track.readyState === 'live')); }
   function startPreview() {
     if (!canvas) return;
     cancelAnimationFrame(frame);
-    const draw = () => { renderFrame(); frame = requestAnimationFrame(draw); };
-    draw();
+    const draw = (timestamp: number) => { if (timestamp - lastPreviewFrameAt >= 1000 / 30) { renderFrame(); lastPreviewFrameAt = timestamp; } frame = requestAnimationFrame(draw); };
+    frame = requestAnimationFrame(draw);
   }
-  function drawFit(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, x: number, y: number, w: number, h: number) {
+  function cameraLook(sourceId: string): CameraLook { return cameraLooks[sourceId] ?? DEFAULT_LOOK; }
+  function filterCss(sourceId: string): string {
+    const look = cameraLook(sourceId);
+    if (look.brightness === 1 && look.contrast === 1 && look.saturation === 1 && look.warmth === 0 && look.grayscale === 0) return 'none';
+    return `brightness(${look.brightness}) contrast(${look.contrast}) saturate(${look.saturation}) sepia(${look.warmth}) grayscale(${look.grayscale})`;
+  }
+  function updateCameraLook(sourceId: string, patch: Partial<CameraLook>) {
+    if (!sourceId) return;
+    cameraLooks = { ...cameraLooks, [sourceId]: { ...cameraLook(sourceId), ...patch, preset: patch.preset ?? 'custom' } };
+  }
+  function applyLookPreset(sourceId: string, preset: string) {
+    const look = LOOK_PRESETS[preset];
+    if (look) cameraLooks = { ...cameraLooks, [sourceId]: { ...look } };
+  }
+  function drawFit(ctx: CanvasRenderingContext2D, source: Source, x: number, y: number, w: number, h: number) {
+    const video = source.video;
     if (video.readyState < 2 || !video.videoWidth) return;
     const scale = Math.max(w / video.videoWidth, h / video.videoHeight); const sw = w / scale, sh = h / scale;
+    ctx.save(); ctx.filter = filterCss(source.id);
     ctx.drawImage(video, (video.videoWidth-sw)/2, (video.videoHeight-sh)/2, sw, sh, x, y, w, h);
+    ctx.restore();
   }
   function renderFrame() {
     if (!canvas) return; const ctx = canvas.getContext('2d'); if (!ctx) return;
@@ -225,23 +255,24 @@
     const sources = allSources(); const primary = sources.find((s) => s.id === selected) ?? sources[0];
     if (layout === 'split' && sources.length > 1) {
       const secondary = sources.find((s) => s.id !== primary?.id);
-      if (primary) drawFit(ctx, primary.video, 0,0,w/2,h);
-      if (secondary) drawFit(ctx,secondary.video,w/2,0,w/2,h);
+      if (primary) drawFit(ctx, primary, 0,0,w/2,h);
+      if (secondary) drawFit(ctx,secondary,w/2,0,w/2,h);
       ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(w/2,0);ctx.lineTo(w/2,h);ctx.stroke();
     } else if (layout === 'quad') {
-      sources.slice(0, 4).forEach((s, i) => { const x = i % 2 * w / 2, y = Math.floor(i / 2) * h / 2; drawFit(ctx, s.video, x, y, w / 2, h / 2); ctx.strokeStyle = '#111827'; ctx.lineWidth = 3; ctx.strokeRect(x, y, w / 2, h / 2); });
+      sources.slice(0, 4).forEach((s, i) => { const x = i % 2 * w / 2, y = Math.floor(i / 2) * h / 2; drawFit(ctx, s, x, y, w / 2, h / 2); ctx.strokeStyle = '#111827'; ctx.lineWidth = 3; ctx.strokeRect(x, y, w / 2, h / 2); });
     } else {
-      if (primary) drawFit(ctx, primary.video, 0,0,w,h);
-      if (layout === 'pip' && sources.length > 1) { const secondary = sources.find((s) => s.id !== primary?.id); if (secondary) { const pw=w*.32,ph=h*.32;ctx.save();ctx.shadowColor='#000';ctx.shadowBlur=24;drawFit(ctx,secondary.video,w-pw-34,34,pw,ph);ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(w-pw-34,34,pw,ph);ctx.restore(); } }
+      if (primary) drawFit(ctx, primary, 0,0,w,h);
+      if (layout === 'pip' && sources.length > 1) { const secondary = sources.find((s) => s.id !== primary?.id); if (secondary) { const pw=w*.32,ph=h*.32;ctx.save();ctx.shadowColor='#000';ctx.shadowBlur=24;drawFit(ctx,secondary,w-pw-34,34,pw,ph);ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(w-pw-34,34,pw,ph);ctx.restore(); } }
     }
     if (title || subtitle) { const boxH=subtitle?112:76;ctx.fillStyle='rgba(5,9,18,.78)';ctx.fillRect(0,h-boxH,w,boxH);ctx.fillStyle='#fff';ctx.font='600 40px Inter, sans-serif';ctx.fillText(title,48,h-boxH+48,w-96);if(subtitle){ctx.fillStyle='#cbd5e1';ctx.font='26px Inter, sans-serif';ctx.fillText(subtitle,48,h-22,w-96);} }
-  }
-  async function captureSourceAudio(source: Source): Promise<AudioMix | null> {
-    if (!source.audioEnabled || !source.stream.getAudioTracks().length) return null;
-    const context = new AudioContext(); const destination = context.createMediaStreamDestination();
-    const node = context.createMediaStreamSource(new MediaStream(source.stream.getAudioTracks())); const gain = context.createGain();
-    gain.gain.value = 1; node.connect(gain); gain.connect(destination); await context.resume();
-    return { context, stream: destination.stream, nodes: [node], gains: new Map([[source.id, gain]]) };
+    for (const capture of cameraCaptures) {
+      const source = sources.find((item) => item.id === capture.sourceId);
+      if (!source) continue;
+      const captureCtx = capture.canvas.getContext('2d');
+      if (!captureCtx) continue;
+      captureCtx.fillStyle = '#080b11'; captureCtx.fillRect(0, 0, capture.canvas.width, capture.canvas.height);
+      drawFit(captureCtx, source, 0, 0, capture.canvas.width, capture.canvas.height);
+    }
   }
   async function captureAudio(): Promise<AudioMix | null> {
     const streams = allSources().filter((s)=>s.audioEnabled && s.stream.getAudioTracks().length);
@@ -258,28 +289,6 @@
     if (found) return found;
     const id = addTrack(seq, kind);
     return seq.tracks.find((t) => t.id === id);
-  }
-  async function importGuestStem(file: File, anchor: RecordingAnchor) {
-    const imported = await importFiles([file]);
-    const media = imported.find((m) => m.kind === 'audio' && m.status === 'ready');
-
-    if (!media) throw new Error(`Guest audio stem ${file.name} could not be decoded.`);
-    const seq = get(activeSequence); if (!seq || seq.id !== anchor.sequenceId) throw new Error('The active sequence changed before the recording could be imported.');
-    const start = anchor.start; const pair = createClipFromMedia(media, start, { fps: anchor.fps }); if (!pair.audio) throw new Error('No audio stream found in guest stem.');
-    let audioTrackId: string | null = null;
-
-    editSequence('record guest audio stem', (draft) => {
-      const track = freeTrack(draft, 'audio', start, (pair.audio!).duration);
-
-      if (!track) return;
-
-      const placed = placeClips(draft, [{ trackId: track.id, clip: pair.audio! }], 'overwrite');
-
-      if (placed.includes((pair.audio!).id)) audioTrackId = track.id;
-    });
-
-    if (!audioTrackId) throw new Error(`No unlocked audio track available for ${file.name}.`);
-    selection.set([pair.audio.id]);
   }
   async function importProgram(file: File, anchor: RecordingAnchor) {
     const imported = await importFiles([file]);
@@ -323,7 +332,37 @@
     if (!vId) throw new Error('No unlocked video track available.');
 
     selection.set([pair.video.id, ...pair.audio && aId ? [pair.audio.id] : []]);
-    addToast('Multicamera program recording added to timeline.', 'success');
+  }
+  async function importCameraCapture(file: File, name: string, index: number, anchor: RecordingAnchor) {
+    const imported = await importFiles([file]);
+    const media = imported.find((item) => item.kind === 'video' && item.status === 'ready' && item.hasVideo);
+    if (!media) throw new Error(`${name} recording could not be decoded.`);
+    const sequence = get(activeSequence);
+    if (!sequence || sequence.id !== anchor.sequenceId) throw new Error('The active sequence changed before camera recordings could be imported.');
+    const pair = createClipFromMedia(media, anchor.start, { fps: anchor.fps });
+    if (!pair.video) throw new Error(`No video stream found in ${name}'s recording.`);
+    const selectedIds: string[] = [];
+    editSequence(`record ${name} camera angle`, (draft) => {
+      const videoId = addTrack(draft, 'video');
+      const videoTrack = draft.tracks.find((track) => track.id === videoId);
+      if (!videoTrack) return;
+      videoTrack.name = `MCAM ${index + 1} · ${name}`;
+      videoTrack.hidden = true;
+      videoTrack.transitions = [];
+      pair.video!.name = `${name} · Camera angle`;
+      if (placeClips(draft, [{ trackId: videoTrack.id, clip: pair.video! }], 'overwrite').includes(pair.video!.id)) selectedIds.push(pair.video!.id);
+      if (pair.audio) {
+        const audioId = addTrack(draft, 'audio');
+        const audioTrack = draft.tracks.find((track) => track.id === audioId);
+        if (audioTrack) {
+          audioTrack.name = `MCAM AUDIO ${index + 1} · ${name}`;
+          pair.audio.name = `${name} · Camera audio`;
+          if (placeClips(draft, [{ trackId: audioTrack.id, clip: pair.audio }], 'overwrite').includes(pair.audio.id)) selectedIds.push(pair.audio.id);
+        }
+      }
+    });
+    if (!selectedIds.length) throw new Error(`Could not place ${name}'s camera recording on the timeline.`);
+    selection.set(selectedIds);
   }
 
   function waitForIce(pc: RTCPeerConnection, timeoutMs = 12000): Promise<void> {
@@ -452,9 +491,9 @@
         if (disposed || roomFor(slot).peers.get(guestId) !== pc) return;
         const name = roomFor(slot).guests.find((g) => g.id === guestId)?.name ?? `Room ${slot} · Participant`;
         const source: Source = { id: sourceId, name, deviceId: '', stream, video, audioEnabled: true };
-        slots = [...slots, source]; if (!selected) selected = source.id;
+        slots = [...slots, source]; if (!selected) selected = source.id; if (!lookSourceId) lookSourceId = source.id;
         connected = true; roomFor(slot).sourcePending.delete(guestId); patchRoom(slot, { sourcePending: roomFor(slot).sourcePending });
-        startPreview(); updateGuest(slot, guestId, { status: 'Live' }); if (recording) void startGuestStem(source, recordingSession);
+        startPreview(); updateGuest(slot, guestId, { status: 'Live' }); if (recording) status = `${source.name} connected during recording; it will be available in the next take.`;
       }).catch(() => { roomFor(slot).sourcePending.delete(guestId); patchRoom(slot, { sourcePending: roomFor(slot).sourcePending }); updateGuest(slot, guestId, { status: 'Video playback blocked' }); });
     };
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'connected') updateGuest(slot, guestId, { status: 'Connected' }); else if (['failed','disconnected','closed'].includes(pc.connectionState)) updateGuest(slot, guestId, { status: pc.connectionState }); };
@@ -472,10 +511,11 @@
     const pc = room.peers.get(id); room.pendingCandidates.delete(id);
     if (pc) { pc.ontrack = null; pc.close(); room.peers.delete(id); }
     const sourceId = `guest-${slot}-${id}`; const source = slots.find((item) => item.id === sourceId);
-    if (source) { release(source); slots = slots.filter((item) => item.id !== sourceId); }
+    if (source) { stopCameraCapture(sourceId); release(source); slots = slots.filter((item) => item.id !== sourceId); if (lookSourceId === sourceId) lookSourceId = allSources()[0]?.id ?? ''; }
     patchRoom(slot, { peers: room.peers, pendingCandidates: room.pendingCandidates, sourcePending: room.sourcePending, guests: room.guests.filter((guest) => guest.id !== id) });
     if (selected === sourceId) selected = slots[0]?.id ?? '';
     connected = allSources().length > 0;
+    if (!connected && recording) stopRecording();
   }
   function guestControl(slot: number, id: string, action: 'mute-audio'|'enable-audio'|'disable-video'|'enable-video'|'kick') {
     const room = roomFor(slot); room.socket?.send(JSON.stringify({ type: 'host-control', guestId: id, action }));
@@ -661,158 +701,140 @@
     if (!disposed && broadcastStatus.startsWith('Live')) broadcastStatus = `Broadcast ended · ${clock(Math.floor((Date.now()-broadcastStartedAt)/1000))}`;
   }
 
-  function finishGuestStems(): Promise<void>[] {
-    const anchor = recordingAnchor;
-    const jobs: Promise<void>[] = [];
-    for (const [id, stem] of guestStems) {
-      const job = new Promise<void>((resolve) => {
-        const finish = () => {
-          const blob = new Blob(stem.chunks, { type: stem.recorder.mimeType || 'audio/webm' });
-
-          stem.output.getTracks().forEach((track) => track.stop());
-          releaseAudio(stem.mix);
-          guestStems.delete(id);
-
-          if (!blob.size || disposed) {
-            resolve();
-
-            return;
-          }
-
-          const file = recordingFile(blob, blob.type, new Date(), `guest-${id}-audio`);
-
-          void (anchor ? importGuestStem(file, anchor) : Promise.resolve()).then(resolve).catch((error) => {
-            status = error instanceof Error
-              ? error.message
-              : `Could not import ${stem.name} audio.`;
-
-            resolve();
-          });
-        };
-
-        stem.recorder.addEventListener('stop', finish, { once: true });
-
-        if (stem.recorder.state !== 'inactive') stem.recorder.stop(); else finish();
-      });
-
-      jobs.push(job);
-    }
-
-    return jobs;
+  function finishRecorder(mediaRecorder: MediaRecorder, data: Blob[]): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      const finish = () => resolve(new Blob(data, { type: mediaRecorder.mimeType || 'video/webm' }));
+      mediaRecorder.addEventListener('error', () => reject(new Error('A camera recorder failed while finishing.')), { once: true });
+      if (mediaRecorder.state === 'inactive') finish();
+      else { mediaRecorder.addEventListener('stop', finish, { once: true }); mediaRecorder.stop(); }
+    });
   }
-  async function startGuestStem(source: Source, session: number) {
-    if (!source.id.startsWith('guest-') || !source.audioEnabled || !recordingAnchor || guestStems.has(source.id) || !recording) return;
-    try {
-      const mix = await captureSourceAudio(source);
-      if (!mix) return;
-      if (!recording || session !== recordingSession || disposed) { releaseAudio(mix); return; }
-      const stemOutput = new MediaStream(mix.stream.getAudioTracks());
-      const stemMime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
-      const stemRecorder = new MediaRecorder(stemOutput, stemMime ? { mimeType: stemMime } : undefined);
-      const stem: GuestStem = { recorder: stemRecorder, chunks: [], output: stemOutput, mix, name: source.name };
-      stemRecorder.ondataavailable = (event) => { if (event.data.size) stem.chunks.push(event.data); };
-      guestStems.set(source.id, stem);
-      stemRecorder.start(1000);
-    } catch (error) {
-      status = `Program recording continues; isolated audio for ${source.name} could not start${error instanceof Error ? `: ${error.message}` : '.'}`;
-    }
+  function stopCameraCapture(sourceId: string) {
+    const capture = cameraCaptures.find((item) => item.sourceId === sourceId);
+    if (capture && capture.recorder.state !== 'inactive') capture.recorder.stop();
   }
-  function stopRecording() { if (recorder && recorder.state !== 'inactive') recorder.stop(); }
+  function stopRecording() {
+    for (const capture of cameraCaptures) if (capture.recorder.state !== 'inactive') capture.recorder.stop();
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  }
   async function startRecording() {
     if (!allSources().length || recording || recordingStarting) return;
+    const sources = availableCameraSources();
+    if (!sources.length) { status = 'No active camera streams are ready to record.'; return; }
+    if (typeof MediaRecorder === 'undefined') { status = 'This browser does not support local media recording.'; return; }
     const sequence = get(activeSequence);
     if (!sequence) { status = 'Open a sequence before recording.'; return; }
     recordingStarting = true;
-    const session = ++recordingSession;
     recordingAnchor = { sequenceId: sequence.id, start: get(playhead), fps: sequence.fps, capturedAt: Date.now() };
     try {
       const videoStream = canvas.captureStream(30);
-
       recordingAudioMix = await captureAudio();
-
       const audioTracks = recordingAudioMix?.stream.getAudioTracks() ?? [];
       const output = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
       recordingOutput = output;
-
-      const types = [
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm'
-      ];
-
-      const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
-
-      recorder = new MediaRecorder(output, mime ? { mimeType: mime } : undefined);
+      const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      const mime = types.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+      const programRecorder = new MediaRecorder(output, mime ? { mimeType: mime } : undefined);
+      recorder = programRecorder;
       chunks = [];
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
-      };
-
-      recorder.onerror = () => {
-        recording = false;
-        status = 'The browser reported a program recording error.';
-        stopRecording();
-      };
-
-      recorder.onstop = () => {
+      programRecorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      programRecorder.onerror = () => { status = 'The browser reported a program recording error.'; stopRecording(); };
+      programRecorder.onstop = async () => {
         if (timer) clearInterval(timer);
-
         timer = null;
         recording = false;
         seconds = Math.floor((Date.now() - startedAt) / 1000);
-
-        const blob = new Blob(chunks, { type: recorder?.mimeType || mime || 'video/webm' });
-
+        const programBlob = new Blob(chunks, { type: programRecorder.mimeType || mime || 'video/webm' });
         chunks = [];
-        output.getTracks().forEach((t) => t.stop());
+        output.getTracks().forEach((track) => track.stop());
         recordingOutput = null;
-        releaseAudio(recordingAudioMix);
-        recordingAudioMix = null;
-
-        const stemJobs = finishGuestStems();
-        const anchor = recordingAnchor;
-        recordingAnchor = null;
-
+        releaseAudio(recordingAudioMix); recordingAudioMix = null;
+        const captures = cameraCaptures; cameraCaptures = [];
+        const anchor = recordingAnchor; recordingAnchor = null;
+        for (const capture of captures) capture.ownedTracks.forEach((track) => track.stop());
         if (disposed) return;
-
-        if (!blob.size) {
-          status = 'No program frames were captured.';
-
-          return;
+        const cameraFiles: Array<{ name: string; index: number; file: File }> = [];
+        try {
+          for (const capture of captures) {
+            const blob = await finishRecorder(capture.recorder, capture.chunks);
+            if (blob.size) cameraFiles.push({ name: capture.name, index: capture.index, file: recordingFile(blob, blob.type, new Date(), `camera-${capture.index + 1}-${capture.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`) });
+          }
+          if (!programBlob.size && !cameraFiles.length) { status = 'No camera frames were captured.'; return; }
+          status = `Saving program mix and ${cameraFiles.length} synchronized camera angle(s)…`;
+          const importErrors: string[] = [];
+          let programSaved = false;
+          if (programBlob.size && anchor) {
+            try { await importProgram(recordingFile(programBlob, programBlob.type, new Date(), 'multicam-program'), anchor); programSaved = true; }
+            catch (error) { importErrors.push(error instanceof Error ? error.message : 'Program mix could not be imported.'); }
+          }
+          let importedCameraCount = 0;
+          if (anchor) for (const item of cameraFiles) {
+            try { await importCameraCapture(item.file, item.name, item.index, anchor); importedCameraCount++; }
+            catch (error) { importErrors.push(error instanceof Error ? error.message : `${item.name} could not be imported.`); }
+          }
+          if (!programSaved && !importedCameraCount) throw new Error(importErrors.join(' · ') || 'No recording files could be imported.');
+          if (!disposed) status = importErrors.length
+            ? `Partial save · ${programSaved ? 'program mix, ' : ''}${importedCameraCount} camera angle(s) saved. ${importErrors.join(' · ')}`
+            : `Recording saved · ${programSaved ? 'program mix + ' : ''}${importedCameraCount} independent camera angle(s), aligned at ${anchor?.start.toFixed(2) ?? '0.00'}s.`;
+          addToast(`Saved ${programSaved ? 'program mix + ' : ''}${importedCameraCount} synchronized camera angle(s).`, importErrors.length ? 'warning' : 'success');
+        } catch (error) {
+          if (!disposed) status = error instanceof Error ? error.message : 'Could not import camera recordings.';
         }
-
-        const file = recordingFile(blob, blob.type, new Date(), 'multicam-program');
-
-        status = 'Importing program mix and isolated guest audio stems…';
-
-        void Promise.all([anchor ? importProgram(file, anchor) : Promise.reject(new Error('Recording timeline anchor is missing.')), ...stemJobs]).then(() => {
-          if (!disposed) status = `Program mix and ${stemJobs.length} isolated guest audio stem(s) added to the timeline.`;
-        }).catch((e) => {
-          if (!disposed) status = e instanceof Error ? e.message : 'Could not import the program recording.';
-        });
       };
 
-      recorder.start(1000);
-      startedAt = Date.now(); seconds = 0; recording = true;
-      for (const source of slots.filter((item) => item.id.startsWith('guest-'))) void startGuestStem(source, session);
-      status = 'Recording program mix and guest audio stems where available.';
+      const captures: CameraCapture[] = [];
+      cameraCaptures = captures;
+      const cameraIndexes = new Map<string, number>();
+      const usedCameraIndexes = new Set<number>();
+      for (const source of sources) {
+        const phoneSlot = /^guest-(\d+)-/.exec(source.id);
+        if (phoneSlot) { const index = Number(phoneSlot[1]) - 1; cameraIndexes.set(source.id, index); usedCameraIndexes.add(index); }
+      }
+      let nextCameraIndex = 0;
+      for (const source of sources) {
+        if (cameraIndexes.has(source.id)) continue;
+        while (usedCameraIndexes.has(nextCameraIndex)) nextCameraIndex++;
+        cameraIndexes.set(source.id, nextCameraIndex); usedCameraIndexes.add(nextCameraIndex++);
+      }
+      for (const source of sources) {
+        const index = cameraIndexes.get(source.id) ?? 0;
+        const captureCanvas = document.createElement('canvas');
+        const sourceWidth = source.video.videoWidth || 1280;
+        const sourceHeight = source.video.videoHeight || 720;
+        const scale = Math.min(1, 1280 / sourceWidth, 720 / sourceHeight);
+        captureCanvas.width = Math.max(2, Math.round(sourceWidth * scale));
+        captureCanvas.height = Math.max(2, Math.round(sourceHeight * scale));
+        const videoCapture = captureCanvas.captureStream(30);
+        const sourceAudio = source.audioEnabled ? source.stream.getAudioTracks().filter((track) => track.readyState === 'live') : [];
+        const ownedTracks = videoCapture.getVideoTracks();
+        const cameraOutput = new MediaStream([...ownedTracks, ...sourceAudio]);
+        const cameraMime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+        const cameraRecorder = new MediaRecorder(cameraOutput, cameraMime ? { mimeType: cameraMime } : undefined);
+        const capture: CameraCapture = { sourceId: source.id, name: source.name, index, recorder: cameraRecorder, chunks: [], output: cameraOutput, ownedTracks, canvas: captureCanvas };
+        cameraRecorder.ondataavailable = (event) => { if (event.data.size) capture.chunks.push(event.data); };
+        cameraRecorder.onerror = () => { status = `Recording error on ${source.name}. Its available footage will be kept.`; };
+        captures.push(capture);
+      }
+      startPreview();
+      renderFrame();
+      const startTimestamp = Date.now();
+      captures.forEach((capture) => capture.recorder.start(250));
+      programRecorder.start(250);
+      startedAt = startTimestamp; seconds = 0; recording = true;
+      status = `Recording started together · ${captures.length} camera angle(s) + program mix. Adjustments are baked into every video.`;
       timer = setInterval(() => seconds = Math.floor((Date.now() - startedAt) / 1000), 250);
-    } catch (e) {
-      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    } catch (error) {
+      for (const capture of cameraCaptures) { if (capture.recorder.state !== 'inactive') { try { capture.recorder.stop(); } catch {} } capture.ownedTracks.forEach((track) => track.stop()); }
+      cameraCaptures = [];
+      if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
       recording = false; recordingAnchor = null;
-      for (const stem of guestStems.values()) { try { if (stem.recorder.state !== 'inactive') stem.recorder.stop(); } catch {} stem.output.getTracks().forEach((track) => track.stop()); releaseAudio(stem.mix); }
-      guestStems.clear();
-      status = e instanceof Error ? e.message : 'Could not start program recording.';
       releaseAudio(recordingAudioMix); recordingAudioMix = null;
+      status = error instanceof Error ? error.message : 'Could not start synchronized camera recording.';
     } finally { recordingStarting = false; }
   }
   function toggleSourceAudio(id:string) {
     const nextEnabled = !allSources().find((source) => source.id === id)?.audioEnabled;
     for (const mix of [recordingAudioMix, broadcastAudioMix]) { const gain=mix?.gains.get(id); if (gain && mix) gain.gain.setTargetAtTime(nextEnabled ? 1 : 0, mix.context.currentTime, 0.015); }
-    const stemGain = guestStems.get(id)?.mix.gains.get(id);
-    const stemMix = guestStems.get(id)?.mix;
-    if (stemGain && stemMix) stemGain.gain.setTargetAtTime(nextEnabled ? 1 : 0, stemMix.context.currentTime, 0.015);
     slots = slots.map((source) => source.id === id ? { ...source, audioEnabled: !source.audioEnabled } : source);
     if (screen?.id === id) screen = { ...screen, audioEnabled: !screen.audioEnabled };
   }
@@ -851,7 +873,7 @@
         <div class="camera-bay-heading"><div><span class="camera-number">0{room.slot}</span><strong>CAMERA {room.slot}</strong></div><span class="bay-status" class:bay-live={!!roomSource(room.slot)}><i></i>{roomSource(room.slot) ? 'LIVE' : room.busy ? 'CONNECTING' : room.socket ? 'WAITING TO PAIR' : 'STARTING'}</span></div>
         <div class="camera-bay-body">
           <div class="camera-live-view">
-            <video bind:this={roomVideoElements[room.slot - 1]} autoplay muted playsinline></video>
+            <video bind:this={roomVideoElements[room.slot - 1]} autoplay muted playsinline style={`filter: ${filterCss(roomSource(room.slot)?.id ?? '')}`}></video>
             {#if !roomSource(room.slot)}<div class="camera-empty"><span>◉</span><strong>CAMERA {room.slot} READY</strong><small>Scan the QR code to bring this phone live</small></div>{/if}
             <span class="live-corner">CAM {room.slot}</span>
           </div>
@@ -873,7 +895,22 @@
     {/each}
   </section>
 
-  <div class="multicam-actions"><span>{productionRooms.filter((room) => !!roomSource(room.slot)).length} / 4 CAMERAS LIVE</span><span>Each QR pairs to its own camera bay</span>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop recording</button>{:else}<button class="record" onclick={startRecording} disabled={!connected}>● Record all live cameras</button>{/if}</div>
+  <details class="preflight-tools" open>
+    <summary>CAMERA PRE-FLIGHT · FILTERS &amp; IMAGE ADJUSTMENTS</summary>
+    <div class="preflight-head"><label>Adjust camera<select bind:value={lookSourceId} disabled={!allSources().length}>{#each allSources() as source (source.id)}<option value={source.id}>{source.name}</option>{/each}</select></label><label>Look preset<select value={cameraLook(lookSourceId).preset} onchange={(event) => applyLookPreset(lookSourceId, event.currentTarget.value)} disabled={!lookSourceId}><option value="custom">Custom</option><option value="natural">Natural</option><option value="warm">Warm</option><option value="cool">Cool</option><option value="cinematic">Cinematic</option><option value="vivid">Vivid</option><option value="vintage">Vintage</option><option value="mono">Black &amp; white</option></select></label><button type="button" class="reset-look" onclick={() => applyLookPreset(lookSourceId, 'natural')} disabled={!lookSourceId}>Reset look</button></div>
+    {#if lookSourceId}
+      <div class="look-sliders">
+        <label>Brightness <output>{Math.round(cameraLook(lookSourceId).brightness * 100)}%</output><input type="range" min="0.6" max="1.5" step="0.01" value={cameraLook(lookSourceId).brightness} oninput={(event) => updateCameraLook(lookSourceId, { brightness: Number(event.currentTarget.value) })}/></label>
+        <label>Contrast <output>{Math.round(cameraLook(lookSourceId).contrast * 100)}%</output><input type="range" min="0.6" max="1.6" step="0.01" value={cameraLook(lookSourceId).contrast} oninput={(event) => updateCameraLook(lookSourceId, { contrast: Number(event.currentTarget.value) })}/></label>
+        <label>Saturation <output>{Math.round(cameraLook(lookSourceId).saturation * 100)}%</output><input type="range" min="0" max="1.8" step="0.01" value={cameraLook(lookSourceId).saturation} oninput={(event) => updateCameraLook(lookSourceId, { saturation: Number(event.currentTarget.value) })}/></label>
+        <label>Warmth <output>{Math.round(cameraLook(lookSourceId).warmth * 100)}%</output><input type="range" min="0" max="0.6" step="0.01" value={cameraLook(lookSourceId).warmth} oninput={(event) => updateCameraLook(lookSourceId, { warmth: Number(event.currentTarget.value) })}/></label>
+        <label>Black &amp; white <output>{Math.round(cameraLook(lookSourceId).grayscale * 100)}%</output><input type="range" min="0" max="1" step="0.01" value={cameraLook(lookSourceId).grayscale} oninput={(event) => updateCameraLook(lookSourceId, { grayscale: Number(event.currentTarget.value) })}/></label>
+      </div>
+    {:else}<p class="preflight-empty">Connect a camera to unlock its live image controls. Each camera keeps its own look.</p>{/if}
+    <small>Adjustments preview live and are baked into the program recording and each camera’s separate recording. Audio stays on its original camera track.</small>
+  </details>
+
+  <div class="multicam-actions"><span>{availableCameraSources().length} CONNECTED CAMERAS</span><span>{productionRooms.filter((room) => !!roomSource(room.slot)).length} / 4 PHONE BAYS LIVE</span>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop recording</button>{:else}<button class="record" onclick={startRecording} disabled={!availableCameraSources().length || recordingStarting}>{recordingStarting ? 'Preparing cameras…' : '● Record all connected cameras'}</button>{/if}</div>
 
   <details class="program-tools">
     <summary>Program output, local cameras and advanced controls</summary>
@@ -889,13 +926,13 @@
       {#if allSources().length===0}<div class="empty">No live sources connected</div>{/if}
     </div>
     <div class="controls">
-      <label>Add local camera<select aria-label="Add local camera" value="" onchange={(e) => addCamera(e.currentTarget.value)}><option value="">Choose webcam…</option>{#each cameras as camera}<option value={camera.deviceId} disabled={slots.some((s) => s.deviceId === camera.deviceId)}>{camera.label || 'Camera'}</option>{/each}</select></label>
+      <label>Add local camera<select aria-label="Add local camera" value="" disabled={recording || recordingStarting} onchange={(e) => addCamera(e.currentTarget.value)}><option value="">Choose webcam…</option>{#each cameras as camera}<option value={camera.deviceId} disabled={slots.some((s) => s.deviceId === camera.deviceId)}>{camera.label || 'Camera'}</option>{/each}</select></label>
       <button onclick={addScreen} disabled={!!screen || recording}>＋ Share screen</button>
       <label>Program layout<select bind:value={layout}><option value="single">Single camera</option><option value="split">Side by side</option><option value="pip">Picture in picture</option><option value="quad">2 × 2 multiview</option></select></label>
     </div>
     <div class="graphics"><label>Lower-third title<input bind:value={title} maxlength="80" placeholder="Show title / speaker name"/></label><label>Subtitle<input bind:value={subtitle} maxlength="120" placeholder="Guest, role or topic"/></label></div>
   </details>
-  <footer><span>{status}</span><b>{clock(seconds)}</b>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop & add program to timeline</button>{:else}<button class="record" onclick={startRecording} disabled={!connected}>● Record program mix</button>{/if}</footer>
+  <footer><span>{status}</span><b>{clock(seconds)}</b>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop & add program to timeline</button>{:else}<button class="record" onclick={startRecording} disabled={!availableCameraSources().length || recordingStarting}>{recordingStarting ? 'Preparing cameras…' : '● Record all cameras + program'}</button>{/if}</footer>
   <section class="broadcast" aria-label="Live broadcast output">
     <div class="broadcast-heading"><strong>LIVE BROADCAST · WHIP / WEBRTC</strong><span>{broadcastStatus}</span></div>
     <label>WHIP ingest endpoint<input bind:value={whipEndpoint} type="url" placeholder="https://stream.example.com/whip/…" autocomplete="off" spellcheck="false" disabled={broadcasting}/></label>
@@ -908,7 +945,9 @@
 
 <style>
 .multicam-header{align-items:flex-start}.multicam-header>div{display:grid;gap:5px}.multicam-header strong{font-size:15px;letter-spacing:.08em}.multicam-header small{font-size:10px;color:var(--text-muted)}
-.four-camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.camera-bay{display:grid;gap:9px;min-width:0;padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated)}.camera-bay-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.camera-bay-heading>div{display:flex;align-items:center;gap:8px}.camera-number{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;background:color-mix(in srgb,var(--accent) 16%,var(--bg-surface));color:var(--accent);font:700 11px var(--font-editor)}.camera-bay-heading strong{font-size:11px;letter-spacing:.08em}.bay-status{display:inline-flex;align-items:center;gap:6px;font:9px var(--font-editor);color:var(--text-muted)}.bay-status i{width:7px;height:7px;border-radius:50%;background:#a1a1aa}.bay-status.bay-live{color:#16a34a}.bay-status.bay-live i{background:#22c55e;box-shadow:0 0 8px #22c55e88}.camera-bay-body{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:10px;align-items:center}.camera-live-view{position:relative;min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:7px;background:#070b12}.camera-live-view video{display:block;width:100%;height:100%;object-fit:cover}.camera-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;color:#94a3b8;background:radial-gradient(ellipse at center,#172235,#070b12 72%)}.camera-empty>span{font-size:24px;color:#64748b}.camera-empty strong{font:700 10px var(--font-editor);letter-spacing:.08em;color:#e2e8f0}.camera-empty small{font-size:9px;line-height:1.35}.live-corner{position:absolute;left:7px;top:7px;padding:4px 6px;border-radius:4px;background:#111c;color:#fff;font:9px var(--font-editor)}.camera-pairing{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;text-align:center}.pairing-label{font:700 8px var(--font-editor);letter-spacing:.1em;color:var(--text-muted)}.camera-qr{display:block;width:106px;height:106px;object-fit:contain;padding:5px;border-radius:7px;background:#fff}.camera-qr-wait{display:grid;place-items:center;color:#64748b;font-size:9px}.camera-room-code{max-width:100%;overflow-wrap:anywhere;font:700 10px var(--font-editor);letter-spacing:.08em}.camera-pair-status{display:-webkit-box;min-height:25px;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:8px;line-height:1.3;color:var(--text-muted)}.camera-send,.camera-copy{width:100%;min-height:30px;padding:5px;border:1px solid var(--border);border-radius:5px;font-size:9px}.camera-send{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}.camera-copy{background:var(--bg-surface);color:var(--text-primary)}.camera-send:disabled,.camera-copy:disabled{opacity:.45;cursor:not-allowed}.camera-bay-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--border);font-size:9px;color:var(--text-muted)}.camera-bay-footer button{border:0;background:transparent;color:#ef8585;font-size:9px}.multicam-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 2px;border-top:1px solid var(--border);font:9px var(--font-editor);color:var(--text-muted)}.multicam-actions>span:first-child{font-weight:700;color:var(--text-primary)}.multicam-actions button{margin-left:auto}.program-tools{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg-elevated)}.program-tools summary{cursor:pointer;font-size:10px;font-weight:650;color:var(--text-secondary)}.program-tools[open]{display:grid;gap:10px;padding-top:12px}.program-tools .program{max-height:220px}.program-tools .source-grid{margin-top:2px}
+
+.preflight-tools{display:grid;gap:10px;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated)}.preflight-tools>summary{cursor:pointer;font:700 10px var(--font-editor);letter-spacing:.08em;color:var(--text-primary)}.preflight-head{display:flex;align-items:end;gap:9px;flex-wrap:wrap}.preflight-head label{display:grid;gap:4px;min-width:150px;flex:1;font-size:9px;color:var(--text-muted)}.preflight-head select{width:100%;background:var(--bg-surface);border:1px solid var(--border);border-radius:4px;padding:7px;color:var(--text-primary);font-size:10px}.reset-look{border:1px solid var(--border);border-radius:4px;padding:7px 10px;background:var(--bg-surface);color:var(--text-primary);font-size:9px}.look-sliders{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:10px}.look-sliders label{display:grid;grid-template-columns:1fr auto;gap:5px;font-size:9px;color:var(--text-secondary)}.look-sliders output{font:9px var(--font-editor);color:var(--accent)}.look-sliders input{grid-column:1/-1;width:100%;accent-color:var(--accent)}.preflight-tools>small,.preflight-empty{font-size:9px;color:var(--text-muted);line-height:1.5}.preflight-empty{margin:0}@media(max-width:760px){.look-sliders{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.four-camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.camera-bay{display:grid;gap:9px;min-width:0;padding:11px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated)}.camera-bay-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.camera-bay-heading>div{display:flex;align-items:center;gap:8px}.camera-number{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;background:color-mix(in srgb,var(--accent) 16%,var(--bg-surface));color:var(--accent);font:700 11px var(--font-editor)}.camera-bay-heading strong{font-size:11px;letter-spacing:.08em}.bay-status{display:inline-flex;align-items:center;gap:6px;font:9px var(--font-editor);color:var(--text-muted)}.bay-status i{width:7px;height:7px;border-radius:50%;background:#a1a1aa}.bay-status.bay-live{color:#16a34a}.bay-status.bay-live i{background:#22c55e;box-shadow:0 0 8px #22c55e88}.camera-bay-body{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:10px;align-items:center}.camera-live-view{position:relative;min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:7px;background:#070b12}.camera-live-view video{display:block;width:100%;height:100%;object-fit:cover}.camera-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;color:#94a3b8;background:radial-gradient(ellipse at center,#172235,#070b12 72%)}.camera-empty>span{font-size:24px;color:#64748b}.camera-empty strong{font:700 10px var(--font-editor);letter-spacing:.08em;color:#e2e8f0}.camera-empty small{font-size:9px;line-height:1.35}.live-corner{position:absolute;left:7px;top:7px;padding:4px 6px;border-radius:4px;background:#111c;color:#fff;font:9px var(--font-editor)}.camera-pairing{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;text-align:center}.pairing-label{font:700 8px var(--font-editor);letter-spacing:.1em;color:var(--text-muted)}.camera-qr{display:block;width:106px;height:106px;object-fit:contain;padding:5px;border-radius:7px;background:#fff}.camera-qr-wait{display:grid;place-items:center;color:#64748b;font-size:9px}.camera-room-code{max-width:100%;overflow-wrap:anywhere;font:700 10px var(--font-editor);letter-spacing:.08em}.camera-pair-status{display:-webkit-box;min-height:25px;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;font-size:8px;line-height:1.3;color:var(--text-muted)}.camera-send,.camera-copy{width:100%;min-height:30px;padding:5px;border:1px solid var(--border);border-radius:5px;font-size:9px}.camera-send{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}.camera-copy{background:var(--bg-surface);color:var(--text-primary)}.camera-send:disabled,.camera-copy:disabled{opacity:.45;cursor:not-allowed}.camera-bay-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--border);font-size:9px;color:var(--text-muted)}.camera-bay-footer button{border:0;background:transparent;color:#ef8585;font-size:9px}.multicam-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 2px;border-top:1px solid var(--border);font:9px var(--font-editor);color:var(--text-muted)}.multicam-actions>span:first-child{font-weight:700;color:var(--text-primary)}.multicam-actions button{margin-left:auto}.program-tools{padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg-elevated)}.program-tools summary{cursor:pointer;font-size:10px;font-weight:650;color:var(--text-secondary)}.program-tools[open]{display:grid;gap:10px;padding-top:12px}.program-tools .program{max-height:220px}.program-tools .source-grid{margin-top:2px}
 @media(max-width:760px){.four-camera-grid{grid-template-columns:1fr}.camera-bay-body{grid-template-columns:minmax(0,1fr) 118px}}
 @media(max-width:430px){.camera-bay-body{grid-template-columns:minmax(0,1fr) 100px;gap:7px}.camera-qr{width:88px;height:88px}.camera-empty small{font-size:8px}}
 .broadcast{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated)}.broadcast-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.broadcast-heading strong{font-size:10px}.broadcast-heading span,.broadcast small,.broadcast>small{font-size:9px;color:var(--text-muted)}.broadcast label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.broadcast input{width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:7px;font-size:10px}.stream-stats{display:flex;gap:14px;flex-wrap:wrap;font:9px var(--font-editor);color:var(--text-muted)}.stream-stats b{color:var(--text-primary);margin-left:3px}.broadcast button{justify-self:start;border:0;border-radius:4px;padding:8px 12px;color:white;font-size:10px}.broadcast .go-live{background:#b8323b}.broadcast .end-broadcast{background:#7f1d1d}.multi-studio{padding:12px;border-bottom:1px solid var(--border);background:var(--bg-surface);display:grid;gap:10px;color:var(--text-primary)}header,footer,.controls,.graphics,.source-grid{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header strong{display:block;font-size:12px}header small{display:block;color:var(--text-muted);font-size:10px;margin-top:3px}header>span{font:10px var(--font-editor);color:var(--text-muted)}header>span.recording{color:#ef4444}.program{position:relative;width:100%;aspect-ratio:16/9;max-height:260px;background:#080b11;border-radius:5px;overflow:hidden}.program canvas{width:100%;height:100%;display:block;object-fit:contain}.program-label{position:absolute;left:8px;top:8px;background:#111c;color:#fff;padding:4px 6px;border-radius:3px;font:9px var(--font-editor)}.source-card{position:relative;min-width:100px;flex:1;display:flex}.source{width:100%;min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:4px;padding:8px;color:var(--text-secondary);text-align:left;display:grid;gap:4px}.source.active{border-color:var(--accent);color:var(--text-primary)}.source span{font-size:10px;font-weight:600}.source small,.source b{font:9px var(--font-editor);color:var(--text-muted)}.source b{color:var(--accent)}.source-audio{position:absolute;left:5px;bottom:4px;border:0;border-radius:3px;background:#172033;color:#a7f3d0;font:8px var(--font-editor);padding:3px 5px}.source-audio.muted{color:#fca5a5;background:#351b23}.remove-source{position:absolute;right:5px;top:4px;border:0;background:transparent;color:var(--text-muted);font-size:15px;padding:0 4px}.empty{font-size:10px;color:var(--text-muted);padding:10px}.controls label,.graphics label{display:grid;gap:4px;font-size:9px;color:var(--text-muted)}.controls select,.graphics input{background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);border-radius:4px;padding:6px;font-size:10px;min-width:110px}.graphics{justify-content:flex-start}.graphics label{flex:1}.graphics input{width:100%;box-sizing:border-box}.controls button,footer button{border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:10px;background:var(--bg-elevated);color:var(--text-primary)}footer{justify-content:flex-start}footer span{font-size:9px;color:var(--text-muted);flex:1;min-width:160px}footer b{font:11px var(--font-editor)}footer .record{background:#b8323b;color:white;border:0}footer .stop{background:#8f242b;color:white;border:0}button:disabled{opacity:.45;cursor:not-allowed}
