@@ -1035,14 +1035,14 @@
     <div class="broadcast-heading"><strong>LIVE BROADCAST · WHIP / WEBRTC</strong><span>{broadcastStatus}</span></div>
     <div class="broadcast-presets"><button type="button" class="preset" onclick={selectMediaMTXDestination} disabled={broadcasting}>Use MediaMTX · OVH</button><small>Pre-fills the SafeNestT streaming host and the studio-live stream path.</small></div>
     <label>WHIP ingest endpoint<input bind:value={whipEndpoint} type="url" placeholder="https://stream.example.com/stream/whip" autocomplete="off" spellcheck="false" disabled={broadcasting}/></label>
-    <label>Publisher bearer token <small>Optional · session only · never saved in project</small><input bind:value={whipToken} type="password" placeholder="Paste publisher token (user:password or JWT)" autocomplete="new-password" disabled={broadcasting}/></label>
+    <label>Publisher bearer token <small>Required for SafeNestT MediaMTX · retrieve the publisher value from the VPS root-only credentials file · session only</small><input bind:value={whipToken} type="password" placeholder="studio-publisher:password" autocomplete="new-password" disabled={broadcasting}/></label>
     {#if broadcasting}<button class="end-broadcast" onclick={()=>stopBroadcast()}>■ End broadcast</button>{:else}<button class="go-live" onclick={startBroadcast} disabled={!connected||!whipEndpoint.trim()}>● Go live</button>{/if}
     {#if broadcasting}<div class="stream-stats"><span>VIDEO OUT <b>{bitrateKbps} kb/s</b></span><span>ENCODE <b>{streamFps} fps</b></span><span>ROUND TRIP <b>{latencyMs} ms</b></span></div>{/if}
     <small>Publishes the filtered program mix. Individual camera recordings stay local. The MediaMTX publisher and viewer permissions should use separate credentials.</small>
     <div class="broadcast-divider"></div>
     <div class="broadcast-heading"><strong>REMOTE VIEWER · WHEP</strong><span>{viewerStatus}</span></div>
     <label>WHEP playback endpoint<input bind:value={whepEndpoint} type="url" placeholder="https://stream.example.com/stream/whep" autocomplete="off" spellcheck="false" disabled={!!viewerPeer}/></label>
-    <label>Viewer bearer token <small>Separate read-only permission · session only</small><input bind:value={whepToken} type="password" placeholder="Paste viewer token" autocomplete="new-password" disabled={!!viewerPeer}/></label>
+    <label>Viewer bearer token <small>Separate read-only permission · retrieve the viewer value from the same VPS credentials file · session only</small><input bind:value={whepToken} type="password" placeholder="studio-viewer:password" autocomplete="new-password" disabled={!!viewerPeer}/></label>
     <video class="remote-viewer" bind:this={viewerVideo} autoplay playsinline controls></video>
     {#if viewerPeer}<button class="end-broadcast" onclick={()=>stopWhepViewer()}>■ Disconnect viewer</button>{:else}<button class="go-live" onclick={startWhepViewer} disabled={!whepEndpoint.trim()}>▶ Watch live stream</button>{/if}
     <small>Viewer connects directly to the MediaMTX WHEP endpoint. Browser CORS must allow this Studio origin and expose the Location response header.</small>
