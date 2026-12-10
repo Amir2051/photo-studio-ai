@@ -359,8 +359,18 @@
       if (saved) room = saved;
       else {
         patchRoom(slot, { status: 'Contacting the secure guest-room service…' });
-        const auth = await getStudioAuth();
-        const response = await fetch(`${guestSignalBase}/api/guest-rooms`, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.token}` }, body: '{}' });
+        // Match the single-camera pairing flow: use the authenticated Studio
+        // token when the editor is embedded in its parent shell, but do not
+        // block standalone editor sessions. The signaling service supports
+        // short-lived, origin-restricted anonymous guest rooms for this route.
+        const headers: Record<string, string> = { 'content-type': 'application/json' };
+        try {
+          const auth = await getStudioAuth();
+          headers.authorization = `Bearer ${auth.token}`;
+        } catch {
+          // Standalone editor has no parent Studio token provider.
+        }
+        const response = await fetch(`${guestSignalBase}/api/guest-rooms`, { method: 'POST', cache: 'no-store', headers, body: '{}' });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.error || `Could not create room (HTTP ${response.status}). Try again in a few seconds if the service is waking.`);
         room = payload;
