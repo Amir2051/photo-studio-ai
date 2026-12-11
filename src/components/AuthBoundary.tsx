@@ -1,4 +1,5 @@
 import React, { FormEvent, useEffect, useState } from 'react';
+import { setStorageOwner } from '../lib/storage';
 import type { User } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabase';
 
@@ -25,17 +26,31 @@ export default function AuthBoundary({ children }: Props): React.JSX.Element {
       return;
     }
     const client = supabase;
+    let active = true;
+    let receivedEvent = false;
+    let currentOwner: string | null | undefined;
+    const applySession = (next: User | null) => {
+      if (!active) return;
+      const nextOwner = next?.id ?? null;
+      // Never change the storage owner underneath an existing workspace.
+      // Destroy its document, iframe and pending callbacks on account changes.
+      if (currentOwner && currentOwner !== nextOwner) {
+        window.location.reload();
+        return;
+      }
+      currentOwner = nextOwner;
+      setStorageOwner(nextOwner);
+      setUser(next);
+      setChecking(false);
+    };
     client.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
-      setChecking(false);
+      if (!receivedEvent) applySession(data.session?.user ?? null);
     });
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      setChecking(false);
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      receivedEvent = true;
+      applySession(session?.user ?? null);
     });
-    return () => subscription.unsubscribe();
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -182,7 +197,7 @@ export default function AuthBoundary({ children }: Props): React.JSX.Element {
             Sign out
           </button>
         </div>
-        {children}
+        <React.Fragment key={user.id}>{children}</React.Fragment>
       </>
     );
   }

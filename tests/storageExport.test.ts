@@ -1,8 +1,10 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { exportPhotosToZip, getPhoto, savePhoto } from '../src/lib/storage';
+import { exportPhotosToZip, getPhoto, savePhoto, setStorageOwner } from '../src/lib/storage';
 import type { Photo } from '../src/lib/types';
+
+setStorageOwner('test-export-owner');
 
 describe('photo archive export', () => {
   it('creates a real ZIP archive containing original photo bytes', async () => {

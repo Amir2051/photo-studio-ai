@@ -1,0 +1,20 @@
+import 'fake-indexeddb/auto';
+import { expect, it } from 'vitest';
+import { setStorageOwner, saveUserPreferences, getUserPreferences, getAllPhotos, savePhoto, getPhoto } from '../src/lib/storage';
+import type { Photo } from '../src/lib/types';
+it('isolates records across account switches and denies signed-out reads', async () => {
+  const photo = { id: 'same-id', name: 'private A' } as Photo;
+  setStorageOwner('isolation-A');
+  await savePhoto(photo);
+  await saveUserPreferences({ language: 'fr' });
+  setStorageOwner('isolation-B');
+  expect(await getAllPhotos()).toEqual([]);
+  expect(await getPhoto(photo.id)).toBeNull();
+  expect((await getUserPreferences()).language).toBe('en');
+  await savePhoto({ ...photo, name: 'private B' });
+  setStorageOwner('isolation-A');
+  expect((await getPhoto(photo.id))?.name).toBe('private A');
+  expect((await getUserPreferences()).language).toBe('fr');
+  setStorageOwner(null);
+  await expect(getAllPhotos()).rejects.toThrow('Sign in');
+});

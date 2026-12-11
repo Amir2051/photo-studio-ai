@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopedDbName } from '../../storage/accountScope';
   import { get } from 'svelte/store';
   import Dialog from '../Dialog.svelte';
   import Field from '../Field.svelte';
@@ -90,6 +91,7 @@
   // that own them create their own on first write
   async function existingDb(name: string): Promise<IDBDatabase | null> {
     if (typeof indexedDB === 'undefined') return null;
+    name = await scopedDbName(name);
     if (indexedDB.databases) {
       const known = await indexedDB.databases().catch(() => [] as IDBDatabaseInfo[]);
       if (!known.some((d) => d.name === name)) return null;

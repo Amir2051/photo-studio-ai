@@ -1,4 +1,5 @@
-import { createStore, del, get, set, type UseStore } from 'idb-keyval';
+import { scopedStore } from '../storage/accountScope';
+import { del, get, set, type UseStore } from 'idb-keyval';
 import type { Id, Project } from './types';
 import { normalizeProject } from './serialize';
 
@@ -28,7 +29,7 @@ let store: UseStore | null = null;
 
 function db(): UseStore | null {
   if (!available) return null;
-  store ??= createStore('braincut', 'braincut');
+  store ??= scopedStore('braincut', 'braincut');
   return store;
 }
 

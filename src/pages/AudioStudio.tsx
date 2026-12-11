@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import './AudioStudio.css';
+import { scopedStorageKey } from '../lib/storage';
 
 type AudioTrack = {
   id: string;
@@ -23,7 +24,7 @@ const MAX_MIX_SECONDS = 15 * 60;
 
 function openAudioDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(scopedStorageKey(DB_NAME), 1);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });

@@ -1,4 +1,5 @@
-import { createStore, del, get, set } from 'idb-keyval';
+import { scopedStore } from '../storage/accountScope';
+import { del, get, set } from 'idb-keyval';
 import { get as read, writable, type Readable } from 'svelte/store';
 import { dirty, edit, markSaved, project } from '#lib/project/store.ts';
 import type { MediaItem, MediaStatus, Project } from '#lib/project/types.ts';
@@ -40,7 +41,7 @@ interface IdentityRecord {
 const COPY_LIMIT = 64 * 1024 * 1024;
 
 const memory = new Map<string, SourceRecord>();
-const store = createStore('braincut-media', 'sources');
+const store = scopedStore('braincut-media', 'sources');
 
 // what an item said before it was marked missing, so granting access back
 // doesn't turn a file the browser can't decode into a ready one

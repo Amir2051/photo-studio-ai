@@ -1,4 +1,5 @@
-import { createStore, del, get, set } from 'idb-keyval';
+import { scopedStore } from '../storage/accountScope';
+import { del, get, set } from 'idb-keyval';
 import { writable } from 'svelte/store';
 import type { MediaItem } from '#lib/project/types.ts';
 import type { WorkerRequest, WorkerResponse } from './workers/waveform.worker';
@@ -75,7 +76,7 @@ export class PeaksCache {
   }
 }
 
-const store = createStore('braincut-peaks', 'peaks');
+const store = scopedStore('braincut-peaks', 'peaks');
 const cache = new PeaksCache();
 const inflight = new Map<string, Promise<Float32Array>>();
 
