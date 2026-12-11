@@ -11,7 +11,7 @@
 
   type ChatMessage = { role: 'user' | 'assistant'; content: string; at: number };
   type MiaUser = { id: string; email: string };
-  const apiBase = (import.meta.env.VITE_MIA_API_BASE_URL || 'https://minu-studio-mia.onrender.com/api/mia').replace(/\/$/, '');
+  const apiBase = (import.meta.env.VITE_MIA_API_BASE_URL || 'https://every-frame-first-mia.onrender.com/api/mia').replace(/\/$/, '');
   let user = $state<MiaUser | null>(null);
   let checking = $state(true);
   let busy = $state(false);
