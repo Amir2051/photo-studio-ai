@@ -146,8 +146,10 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
           ws.deviceAuthAttempted = true;
           const device = await registry.authenticateDevice(msg.credential);
           if (!device || !current.ownerUserId || device.ownerUserId !== current.ownerUserId) {
-            send(ws, { type: 'device-auth-result', ok: false, error: 'This device is not approved for the account that opened this room.' });
-            return ws.close(1008, 'Device not authorized');
+            // Device registration is optional for invitation guests. Keep the room-token
+            // authenticated guest connected and let it join as an unregistered device.
+            send(ws, { type: 'device-auth-result', ok: false, error: 'Device is not registered to this studio account. Joining as an invited guest.' });
+            return;
           }
           ws.device = { id: device.id, name: device.name, deviceType: device.deviceType, capabilities: device.capabilities };
           if (ws.guestAnnounceTimer) clearTimeout(ws.guestAnnounceTimer);
