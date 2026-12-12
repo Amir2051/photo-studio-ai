@@ -440,6 +440,7 @@
     min-height: 0;
     display: grid;
     overflow: hidden;
+    background: #101114;
   }
 
   .panel {
@@ -448,7 +449,7 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg-elevated);
+    background: #1a1b1f;
     outline: none;
   }
 
@@ -472,7 +473,7 @@
   .left-bottom {
     grid-column: 1;
     grid-row: 1;
-    border-right: 1px solid var(--border);
+    border-right: 1px solid #2a2c31;
   }
 
   .rz-v-top {
@@ -483,7 +484,7 @@
   .program {
     grid-column: 3;
     grid-row: 1;
-    background: var(--bg-deep);
+    background: #0d0e10;
   }
 
   .rz-v-bottom {
@@ -494,7 +495,7 @@
   .left-top {
     grid-column: 5;
     grid-row: 1;
-    border-left: 1px solid var(--border);
+    border-left: 1px solid #2a2c31;
   }
 
   .rz-h {
@@ -510,7 +511,7 @@
     grid-column: 1 / -1;
     grid-row: 3;
     flex-direction: column;
-    background: var(--bg-surface);
+    background: #151619;
   }
 
   .timeline-body {

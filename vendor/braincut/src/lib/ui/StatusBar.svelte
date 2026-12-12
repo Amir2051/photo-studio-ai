@@ -129,15 +129,15 @@
 
 <style>
   .status-bar {
-    height: var(--statusbar-h);
-    background: var(--bg-surface);
-    border-top: 1px solid var(--border);
+    height: 28px;
+    background: #151619;
+    border-top: 1px solid #292b30;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 10px;
-    font-size: 10.5px;
-    color: var(--text-muted);
+    font-size: 10px;
+    color: #9699a2;
     flex-shrink: 0;
     user-select: none;
     font-family: var(--font-editor);
@@ -172,8 +172,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 17px;
-    height: 17px;
+    min-width: 20px;
+    height: 19px;
     padding: 0 3px;
     border: 1px solid var(--border);
     border-radius: 3px;
