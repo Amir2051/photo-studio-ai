@@ -7,7 +7,11 @@ import {
   defaultVideoTransition,
 } from '#lib/engine/transitions/defaults.ts';
 
+export const editorThemes = ['Graphite', 'Midnight', 'Ocean', 'Aurora', 'Forest', 'Light'] as const;
+export type EditorTheme = (typeof editorThemes)[number];
+
 export interface Preferences {
+  theme: EditorTheme;
   // seconds a still gets when it lands on the timeline
   stillImageDuration: number;
   defaultTransitionDuration: number;
@@ -44,6 +48,7 @@ export function normalizeProxyHeight(input: number): number {
 }
 
 const defaults: Preferences = {
+  theme: 'Graphite',
   stillImageDuration: 5,
   defaultTransitionDuration,
   defaultVideoTransition,
@@ -69,7 +74,15 @@ function createPreferencesStore() {
   if (browser) {
     try {
       const stored = localStorage.getItem('braincut-preferences');
-      if (stored) initial = { ...defaults, ...JSON.parse(stored), claudeBridge: false };
+      if (stored) {
+        const parsed = JSON.parse(stored) as Partial<Preferences>;
+        initial = {
+          ...defaults,
+          ...parsed,
+          theme: editorThemes.includes(parsed.theme as EditorTheme) ? parsed.theme as EditorTheme : defaults.theme,
+          claudeBridge: false
+        };
+      }
     } catch {}
   }
 
