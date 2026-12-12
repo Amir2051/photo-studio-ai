@@ -395,7 +395,7 @@
           await updateGuestInviteQr(slot);
           patchRoom(slot, { status: `Room ${slot} open · scan its QR code with a phone` });
         } else if (message.type === 'guest-joined') {
-          void connectRoomGuest(slot, message.guestId);
+          if (!roomFor(slot).guests.some(g => g.id === message.guestId)) patchRoom(slot, { guests: [...roomFor(slot).guests, { id: message.guestId, name: message.device?.name || "Phone camera", status: "Awaiting approval", audioEnabled: true, videoEnabled: true, quality: "Pending" }] });
           if (message.device?.id) updateGuest(slot, message.guestId, { name: message.device.name || 'Registered device', deviceId: message.device.id, deviceType: message.device.deviceType });
         } else if (message.type === 'guest-device-updated' && message.device?.id) {
           updateGuest(slot, message.guestId, { name: message.device.name || 'Registered device', deviceId: message.device.id, deviceType: message.device.deviceType });
@@ -440,7 +440,7 @@
     const pc = new RTCPeerConnection({ iceServers: room.iceServers, bundlePolicy: 'max-bundle' });
     room.peers.set(guestId, pc); patchRoom(slot, { peers: room.peers });
     const guest: Guest = { id: guestId, name: `Room ${slot} · Guest ${room.guests.length + 1}`, status: 'Negotiating', audioEnabled: true, videoEnabled: true, quality: 'Measuring…' };
-    patchRoom(slot, { guests: [...room.guests, guest] });
+    patchRoom(slot, { guests: [...room.guests.filter(g => g.id !== guestId), { ...guest, name: room.guests.find(g => g.id === guestId)?.name ?? guest.name }] });
     pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' });
     pc.onicecandidate = (event) => { const socket = roomFor(slot).socket; if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'candidate', guestId, candidate: event.candidate?.toJSON() ?? null })); };
     pc.ontrack = (event) => {
@@ -512,7 +512,7 @@
   }
   function buildGuestInviteUrl(slot: number): string {
     const room = roomFor(slot); const editorRoot = new URL(resolve('/'), location.origin);
-    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}`;
+    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}&approval=1`;
   }
   async function updateGuestInviteQr(slot: number) {
     const room = roomFor(slot); if (!room.roomCode || !room.guestToken) return;
@@ -865,7 +865,7 @@
           </div>
         </div>
         {#if room.guests.length > 0}
-          <div class="camera-bay-footer"><span>{room.guests[0].name}</span><span>{room.guests[0].quality}</span><button onclick={() => guestControl(room.slot, room.guests[0].id, 'kick')}>Disconnect</button></div>
+          <div class="camera-bay-footer"><span>{room.guests[0].name}</span><span>{room.guests[0].status}</span>{#if room.guests[0].status === "Awaiting approval"}<button onclick={() => connectRoomGuest(room.slot, room.guests[0].id)}>Approve camera</button><button onclick={() => guestControl(room.slot, room.guests[0].id, "kick")}>Reject</button>{:else}<button onclick={() => guestControl(room.slot, room.guests[0].id, 'kick')}>Disconnect</button>{/if}</div>
         {:else}
           <div class="camera-bay-footer"><span>Waiting for camera {room.slot}</span><span>Private room</span></div>
         {/if}
