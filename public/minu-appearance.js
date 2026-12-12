@@ -48,11 +48,11 @@
   apply();
   media.addEventListener('change',apply);
   addEventListener('storage',e=>{if(e.key===key||e.key===null){const previous=state.workspace;state=read();apply();if(previous!==state.workspace)dispatchEvent(new CustomEvent('minu:workspace',{detail:state.workspace}));}});
-  function mount(){
+  function mount(target){
     const host=document.createElement('div');
     host.id='minu-appearance-control';
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>:host{position:fixed;right:12px;bottom:38px;z-index:1000;font:13px system-ui;color:var(--minu-fg,#eee)}button,select,input{font:inherit}button,select{background:var(--minu-panel,#202126);color:inherit;border:1px solid #8888;border-radius:6px;padding:7px}button{cursor:pointer}dialog{background:var(--minu-panel,#202126);color:inherit;border:1px solid #8888;border-radius:10px;padding:16px;max-width:calc(100vw - 48px);width:280px}dialog::backdrop{background:#0007}label{display:grid;gap:5px;margin:10px 0}footer{display:flex;justify-content:space-between;gap:8px}</style><button type="button" aria-label="Appearance settings">Appearance</button><dialog aria-label="Appearance settings"><h2>Appearance</h2><label>Theme<select id="theme"></select></label><label>Workspace<select id="workspace"></select></label><section id="custom"><label>Base<select id="base"><option>Studio Dark</option><option>Light</option><option>Obsidian</option></select></label><label>Accent<input id="accent" type="color"></label><label>Corner radius<input id="radius" type="range" min="0" max="20"></label></section><footer><button id="reset">Reset appearance</button><button id="close">Done</button></footer></dialog>';
+    shadow.innerHTML='<style>:host{display:block;font:13px system-ui;color:var(--minu-fg,#eee)}button,select,input{font:inherit}button,select{background:var(--minu-panel,#202126);color:inherit;border:1px solid #8888;border-radius:6px;padding:7px}button{cursor:pointer}dialog{background:var(--minu-panel,#202126);color:inherit;border:1px solid #8888;border-radius:10px;padding:16px;max-width:calc(100vw - 48px);width:280px}dialog::backdrop{background:#0007}label{display:grid;gap:5px;margin:10px 0}footer{display:flex;justify-content:space-between;gap:8px}</style><button type="button" aria-label="Appearance settings">Settings: Appearance</button><dialog aria-label="Appearance settings"><h2>Appearance</h2><label>Theme<select id="theme"></select></label><label>Workspace<select id="workspace"></select></label><section id="custom"><label>Base<select id="base"><option>Studio Dark</option><option>Light</option><option>Obsidian</option></select></label><label>Accent<input id="accent" type="color"></label><label>Corner radius<input id="radius" type="range" min="0" max="20"></label></section><footer><button id="reset">Reset appearance</button><button id="close">Done</button></footer></dialog>';
     const q=id=>shadow.getElementById(id), dialog=shadow.querySelector('dialog');
     for(const name of modes){const option=document.createElement('option');option.textContent=name;q('theme').append(option);}
     for(const name of workspaces){const option=document.createElement('option');option.textContent=name;q('workspace').append(option);}
@@ -61,7 +61,12 @@
     for(const k of ['theme','workspace','base','accent','radius'])q(k).addEventListener('input',()=>{save({...state,[k]:k==='radius'?Number(q(k).value):q(k).value});sync();});
     q('reset').onclick=()=>{save(defaults);sync();};
     q('close').onclick=()=>dialog.close();
-    document.body.append(host);
+    target.append(host);
   }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
+  function reconcile(){
+    const target=document.querySelector('[data-minu-appearance-settings]');
+    if(target && !target.querySelector('#minu-appearance-control')) mount(target);
+  }
+  function start(){reconcile();new MutationObserver(reconcile).observe(document.body,{childList:true,subtree:true});}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();

@@ -54,3 +54,9 @@
 :root[data-minu-theme] :is(.audio-eyebrow,.audio-brand span,.audio-title-row h1 em,.audio-track-number) {color:var(--minu-accent)}
 :root[data-minu-theme] :is(.audio-subtitle,.audio-track-name small,.audio-track-controls label,.audio-export-controls label,.audio-privacy-note,.audio-message,.audio-back-link,.audio-file-count) {color:var(--minu-muted)}
 :root[data-minu-theme] .audio-primary {background:var(--minu-accent);border-color:var(--minu-accent);color:#101114}
+
+/* Explicit editor surfaces that previously used fixed colors. */
+:root[data-minu-theme] .pro-shell {background:var(--minu-bg);color:var(--minu-fg)}
+:root[data-minu-theme] .pro-shell .preview-stage {background:var(--minu-canvas)}
+:root[data-minu-theme] .auth-session-bar {background:var(--minu-panel);color:var(--minu-fg)}
+:root[data-minu-theme] .auth-screen {color:#f3f0eb;color-scheme:dark}

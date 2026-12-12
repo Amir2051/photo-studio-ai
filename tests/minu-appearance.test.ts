@@ -7,6 +7,7 @@ describe('appearance preferences',()=>{
     localStorage.clear();
     localStorage.setItem('project-test','keep');
     vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener:()=>{}}));
+    document.body.innerHTML = '<div data-minu-appearance-settings></div>';
     window.eval(script);
     document.dispatchEvent(new Event('DOMContentLoaded'));
     const shadow=document.querySelector('#minu-appearance-control')!.shadowRoot!;

@@ -309,6 +309,7 @@
 </script>
 
 <Dialog title="Preferences" description="How the editor behaves. Everything is stored locally." width={520} {onclose}>
+  <section aria-label="Appearance"><h3>Appearance</h3><div data-minu-appearance-settings></div></section>
   <div class="prefs">
     <h3 class="section">Editing</h3>
     <Field label="Still image duration" hint="How long a photo or a title stays on screen when it lands on the timeline">

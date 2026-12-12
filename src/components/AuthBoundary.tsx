@@ -174,6 +174,7 @@ export default function AuthBoundary({ children }: Props): React.JSX.Element {
           <span>
             Signed in as <strong>{user.email}</strong>
           </span>
+          <div data-minu-appearance-settings />
           <button
             type="button"
             onClick={() => void supabase?.auth.signOut()}
