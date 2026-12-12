@@ -120,10 +120,6 @@
       </button>
       <span class="sep"></span>
     {/if}
-    <span class="status-item credit">
-      made with <span class="heart">&hearts;</span> by
-      <a href="https://studio.safenestt.com" target="_blank" rel="noopener">Braian Plaku</a>
-    </span>
   </div>
 </div>
 
@@ -238,23 +234,4 @@
     animation: pulse 1.5s infinite;
   }
 
-  .credit a {
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .credit a:hover {
-    color: var(--accent-hover);
-  }
-
-  .heart {
-    color: var(--error);
-    font-size: 11px;
-  }
-
-  @media (max-width: 900px) {
-    .credit {
-      display: none;
-    }
-  }
 </style>

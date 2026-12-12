@@ -3,6 +3,7 @@
   import { get } from 'svelte/store';
   import { importFiles } from '#lib/media/import.ts';
   import { recordingFile, supportedRecordingMimeType } from '#lib/media/recording.ts';
+  import { readBlob, remove as removeStoredFile, writeStream } from '#lib/media/opfs.ts';
   import { getBlobForMedia } from '#lib/media/sources.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { readDrag, endDrag } from '#lib/editor/drag.ts';
@@ -23,7 +24,7 @@
   };
   type WindowLayout = { x: number; y: number; w: number; h: number };
   type LiveLook = { brightness: number; contrast: number; saturation: number; grayscale: number };
-  type CaptureRecorder = { index: number; recorder: MediaRecorder; chunks: Blob[]; cleanup: () => void };
+  type CaptureRecorder = { index: number; recorder: MediaRecorder; chunks: Blob[]; cleanup: () => void; sink?: WritableStreamDefaultWriter<FileSystemWriteChunkType>; sinkKey?: string; storageError?: unknown; pendingWrites: Promise<void> };
   const DEFAULT_LIVE_LOOK: LiveLook = { brightness: 1, contrast: 1, saturation: 1, grayscale: 0 };
   type LayoutMode = 'grid' | 'focus' | 'horizontal' | 'vertical' | 'free';
   type WindowGesture = {
@@ -612,13 +613,14 @@
     liveLooks = liveLooks.map((look, slot) => slot === index ? { ...look, ...patch } : look);
   }
 
-  function startPodcastRecording() {
+  async function startPodcastRecording() {
     if (isRecording || recordingBusy) return;
     const connected = liveStreams.map((stream, index) => ({ stream, index })).filter((item) => item.stream);
     if (!connected.length) { status = 'Connect at least one live camera before recording.'; return; }
     if (typeof MediaRecorder === 'undefined') { status = 'This browser does not support local media recording.'; return; }
     try {
-      captureRecorders = connected.map(({ stream, index }) => {
+      const diskRecordingSupported = typeof FileSystemFileHandle !== 'undefined' && 'createWritable' in FileSystemFileHandle.prototype && !!navigator.storage?.getDirectory;
+      captureRecorders = await Promise.all(connected.map(async ({ stream, index }) => {
         const video = liveVideoEls[index];
         if (!video) throw new Error(angleSlots[index].label + ' preview is not ready.');
         const canvas = document.createElement('canvas');
@@ -647,11 +649,22 @@
         };
         const mime = recorderMime(['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']);
         const recorder = new MediaRecorder(output, mime ? { mimeType: mime } : undefined);
-        const item: CaptureRecorder = { index, recorder, chunks: [], cleanup };
-        recorder.ondataavailable = (event) => { if (event.data.size) item.chunks.push(event.data); };
+        const item: CaptureRecorder = { index, recorder, chunks: [], cleanup, pendingWrites: Promise.resolve() };
+        if (diskRecordingSupported) {
+          item.sinkKey = `recordings/${crypto.randomUUID()}-camera-${index}.webm`;
+          item.sink = (await writeStream(item.sinkKey)).getWriter();
+        }
+        recorder.ondataavailable = (event) => {
+          if (!event.data.size) return;
+          if (item.sink) {
+            item.pendingWrites = item.pendingWrites.then(() => item.sink!.write(event.data)).catch((error) => {
+              status = `Long recording storage failed on ${angleSlots[index].label}: ${error instanceof Error ? error.message : 'browser storage is full'}. Stop recording and free storage.`;
+            });
+          } else item.chunks.push(event.data);
+        };
         recorder.onerror = () => { status = `Recording error on ${angleSlots[index].label}. Stop the session and check the camera.`; };
         return item;
-      });
+      }));
       hostAudioRecorders = hostAudioStreams.map((stream, index) => ({ stream, index })).filter((item) => item.stream && hostAudioRoutes[item.index] === 'live').map(({ stream, index }) => {
         const mime = supportedRecordingMimeType((type) => MediaRecorder.isTypeSupported(type));
         const recorder = new MediaRecorder(stream!, mime ? { mimeType: mime } : undefined);
@@ -669,13 +682,13 @@
       }
       recordingStartTime = get(playhead);
       recordingStartedAt = Date.now();
-      captureRecorders.forEach((item) => item.recorder.start(250));
+      captureRecorders.forEach((item) => item.recorder.start(1000));
       hostAudioRecorders.forEach((item) => item.recorder.start(250));
       microphoneRecorder?.start(250);
       recordingElapsed = 0;
       isRecording = true;
       const hostMicCount = hostAudioRecorders.length;
-      status = `Recording ${connected.length} camera angle(s) + ${hostMicCount} participant mic(s)${microphoneRecorder ? ' + room microphone' : ''}. All stems share one start time.`;
+      status = `Recording ${connected.length} camera angle(s) + ${hostMicCount} participant mic(s)${microphoneRecorder ? ' + room microphone' : ''}. Camera video streams to browser storage for long sessions. All stems share one start time.`;
       recordingTimer = setInterval(() => { recordingElapsed = Date.now() - recordingStartedAt; }, 200);
     } catch (error) {
       captureRecorders.forEach((item) => { if (item.recorder.state !== 'inactive') item.recorder.stop(); item.cleanup(); });
@@ -700,6 +713,17 @@
     });
   }
 
+  async function finishCaptureRecorder(item: CaptureRecorder): Promise<Blob> {
+    await finishRecorder(item.recorder, item.chunks);
+    if (!item.sink || !item.sinkKey) return new Blob(item.chunks, { type: item.recorder.mimeType || 'video/webm' });
+    await item.pendingWrites;
+    if (item.storageError) throw new Error('Camera recording could not be saved because browser storage ran out or stopped accepting data.');
+    await item.sink.close();
+    const blob = await readBlob(item.sinkKey);
+    if (!blob) throw new Error('The camera recording could not be read from browser storage.');
+    return blob;
+  }
+
   async function stopPodcastRecording() {
     if (!isRecording || recordingBusy) return;
     recordingBusy = true;
@@ -709,7 +733,7 @@
     status = 'Finalizing synchronized camera and microphone files…';
     try {
       const jobs = captureRecorders.map(async (item) => {
-        const blob = await finishRecorder(item.recorder, item.chunks);
+        const blob = await finishCaptureRecorder(item);
         if (!blob.size) return null;
         const label = angleSlots[item.index].label;
         return { index: item.index, file: recordingFile(blob, blob.type, new Date(), `podcast-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`) };
@@ -729,6 +753,7 @@
       const files = [...completedCameraFiles.map((item) => item.file), ...completedHostAudioFiles.map((item) => item.file), ...(audioFile ? [audioFile] : [])];
       if (!files.length) throw new Error('No media data was captured. Check the connected devices and try again.');
       const imported = await importFiles(files);
+      await Promise.all(captureRecorders.map((item) => item.sinkKey ? removeStoredFile(item.sinkKey) : Promise.resolve()));
       const seq = get(activeSequence);
       if (!seq) throw new Error('Open a sequence before recording. The captured files are imported into the media bin.');
       let selectedClipIds: string[] = [];
