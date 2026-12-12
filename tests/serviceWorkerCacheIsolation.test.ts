@@ -20,7 +20,6 @@ async function activatedCacheDeletes(source: string, pathname: string): Promise<
     'minu-studio-shell-v0',
     'minu-studio-shell-v1',
     'minu-studio-shell-v2',
-    'minu-studio-shell-v3',
     'every-frame-first-shell-v0',
     'every-frame-first-shell-v1',
     'braincut-app-old',
@@ -60,7 +59,6 @@ describe('service-worker cache ownership', () => {
     await expect(activatedCacheDeletes(rootWorker, '/sw.js')).resolves.toEqual([
       'minu-studio-shell-v0',
       'minu-studio-shell-v1',
-      'minu-studio-shell-v2',
       'every-frame-first-shell-v0',
       'every-frame-first-shell-v1',
     ]);

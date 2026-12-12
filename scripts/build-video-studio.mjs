@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -41,12 +41,4 @@ mkdirSync(path.dirname(publishedEditor), { recursive: true });
 // can retain obsolete code and cause the published bundle to grow on every build.
 rmSync(publishedEditor, { recursive: true, force: true });
 cpSync(editorBuild, publishedEditor, { recursive: true });
-const signalBase = (process.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
-if (signalBase) {
-  const parsed = new URL(signalBase);
-  if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Invalid guest signaling URL');
-  const guest = path.join(publishedEditor, 'guest.html');
-  const escaped = signalBase.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-  writeFileSync(guest, readFileSync(guest, 'utf8').replace('name="guest-signal-base" content=""', 'name="guest-signal-base" content="' + escaped + '"'));
-}
 console.log('Synced vendor/braincut/build into public/video-studio.');
