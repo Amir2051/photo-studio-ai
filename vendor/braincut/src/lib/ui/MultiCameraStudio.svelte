@@ -230,8 +230,11 @@
       const timeout = window.setTimeout(() => {
         finish(new Error('The phone connected, but no video frames arrived. Check the phone camera and reconnect.'));
       }, 6000);
-      if ('requestVideoFrameCallback' in video) {
-        video.requestVideoFrameCallback(() => finish());
+      const requestFrame = (video as unknown as {
+        requestVideoFrameCallback?: (callback: () => void) => number;
+      }).requestVideoFrameCallback;
+      if (typeof requestFrame === 'function') {
+        requestFrame.call(video, () => finish());
       } else {
         video.addEventListener('loadeddata', onReady);
         if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) onReady();
