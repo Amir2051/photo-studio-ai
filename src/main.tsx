@@ -6,6 +6,8 @@ import './index.css';
 import './workflow.css';
 import './pro-editor.css';
 import './studio-shell.css';
+import './lib/minu-appearance.css';
+import './lib/minu-appearance.js';
 
 void initStorage();
 

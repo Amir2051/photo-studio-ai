@@ -1,5 +1,6 @@
 <script lang="ts">
   import '../app.css';
+  import '../../../../src/lib/minu-appearance.css';
   import Toast from '#lib/ui/Toast.svelte';
   import { onMount } from 'svelte';
   import { browser } from '$app/env';
@@ -23,6 +24,7 @@
   });
 
   onMount(() => {
+    void import('../../../../src/lib/minu-appearance.js');
     if (browser && 'serviceWorker' in navigator) {
       const appRoot = new URL(resolve('/'), location.origin);
       navigator.serviceWorker.register(new URL('service-worker.js', appRoot), { scope: resolve('/') }).catch(() => {});

@@ -1,3 +1,4 @@
+import AppearanceSettings from '../components/AppearanceSettings';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -94,6 +95,7 @@ export default function EditorToolbar({
         <Scissors size={15} aria-hidden="true" /> Culling
       </Link>
       <div className="pro-topbar-spacer" />
+      <AppearanceSettings />
       <span className="pro-state-pill" title="All processing happens on your device. No uploads.">
         <i aria-hidden="true" /> LOCAL
       </span>

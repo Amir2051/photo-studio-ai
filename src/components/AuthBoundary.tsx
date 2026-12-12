@@ -1,3 +1,4 @@
+import AppearanceSettings from './AppearanceSettings';
 import React, { FormEvent, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabase';
@@ -174,7 +175,7 @@ export default function AuthBoundary({ children }: Props): React.JSX.Element {
           <span>
             Signed in as <strong>{user.email}</strong>
           </span>
-          <div data-minu-appearance-settings />
+          <AppearanceSettings />
           <button
             type="button"
             onClick={() => void supabase?.auth.signOut()}
