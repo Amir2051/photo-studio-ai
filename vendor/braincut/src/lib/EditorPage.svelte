@@ -315,6 +315,7 @@
   {#if $project}
     <main
       class="main-area"
+      class:multicam-focus={$leftPanelTab === 'multicam' || $leftPanelTab === 'production'}
       bind:this={main}
       style="grid-template-columns: {$panelSizes.leftWidth}px 3px minmax(0, 1fr) 3px {$panelSizes.leftWidth}px; grid-template-rows: {$panelSizes.topHeight}fr 3px {1 -
         $panelSizes.topHeight}fr">
@@ -441,6 +442,21 @@
     display: grid;
     overflow: hidden;
     background: #101114;
+  }
+
+  .main-area.multicam-focus {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+
+  .main-area.multicam-focus > :not(.left-top) {
+    display: none;
+  }
+
+  .main-area.multicam-focus > .left-top {
+    grid-column: 1;
+    grid-row: 1;
+    border: 0;
   }
 
   .panel {
