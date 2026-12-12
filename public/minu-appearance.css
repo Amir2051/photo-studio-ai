@@ -1,0 +1,56 @@
+:root[data-minu-theme] {
+  color-scheme: dark;
+  color: var(--minu-fg);
+  background: var(--minu-bg);
+  --pro-bg: var(--minu-bg);
+  --pro-panel: var(--minu-panel);
+  --pro-panel-2: color-mix(in srgb,var(--minu-panel),var(--minu-fg) 5%);
+  --pro-panel-3: color-mix(in srgb,var(--minu-panel),var(--minu-fg) 9%);
+  --pro-canvas: var(--minu-canvas);
+  --pro-line: color-mix(in srgb,var(--minu-fg) 15%,transparent);
+  --pro-line-strong: color-mix(in srgb,var(--minu-fg) 28%,transparent);
+  --pro-text-hi: var(--minu-fg);
+  --pro-text-mid: var(--minu-muted);
+  --pro-text-lo: var(--minu-muted);
+  --pro-accent: var(--minu-accent);
+  --pro-accent-hi: var(--minu-accent);
+  --pro-accent-lo: color-mix(in srgb,var(--minu-accent) 16%,transparent);
+  --pro-focus: var(--minu-accent);
+  --pro-radius: var(--minu-radius);
+  --pro-radius-sm: var(--minu-radius);
+  --bg-deep: var(--minu-bg);
+  --bg-surface: var(--minu-panel);
+  --bg-elevated: var(--pro-panel-2);
+  --bg-hover: var(--pro-panel-3);
+  --border: var(--pro-line);
+  --border-focus: var(--minu-accent);
+  --text-primary: var(--minu-fg);
+  --text-secondary: var(--minu-muted);
+  --text-muted: var(--minu-muted);
+  --accent: var(--minu-accent);
+  --accent-hover: var(--minu-accent);
+  --accent-dim: var(--pro-accent-lo);
+  --radius-sm: var(--minu-radius);
+  --radius-md: var(--minu-radius);
+  --radius-lg: var(--minu-radius);
+}
+:root[data-minu-theme="light"] {color-scheme:light}
+:root[data-minu-theme] body,
+:root[data-minu-theme] .studio-shell {background:var(--minu-bg);color:var(--minu-fg)}
+:root[data-minu-theme] .studio-header {background:var(--minu-panel);color:var(--minu-fg);border-color:var(--pro-line)}
+:root[data-minu-theme] .brand {color:var(--minu-fg)}
+
+/* Presets adjust emphasis without removing tools or disabling resizers. */
+@media(min-width:1100px) {
+  :root[data-minu-workspace="Creator Studio"] .editor-app .main-area {box-shadow:inset 0 1px var(--accent)}
+  :root[data-minu-workspace="Cinema Studio"] .editor-app .program {border:1px solid var(--border)}
+  :root[data-minu-workspace="Podcast Studio"] .editor-app .timeline-area {box-shadow:inset 0 2px var(--accent)}
+  :root[data-minu-workspace="AI Studio"] .editor-app .left-bottom {box-shadow:inset 0 2px var(--accent)}
+  :root[data-minu-workspace="Broadcast Studio"] .editor-app .left-top {box-shadow:inset 0 2px var(--accent)}
+}
+:root[data-minu-theme] .audio-studio {background:var(--minu-bg);color:var(--minu-fg)}
+:root[data-minu-theme] :is(.audio-header,.audio-workspace,.audio-export-panel,.audio-track) {background:var(--minu-panel);border-color:var(--pro-line);border-radius:var(--minu-radius)}
+:root[data-minu-theme] :is(.audio-brand,.audio-track-controls strong,.audio-track-actions button) {color:var(--minu-fg)}
+:root[data-minu-theme] :is(.audio-eyebrow,.audio-brand span,.audio-title-row h1 em,.audio-track-number) {color:var(--minu-accent)}
+:root[data-minu-theme] :is(.audio-subtitle,.audio-track-name small,.audio-track-controls label,.audio-export-controls label,.audio-privacy-note,.audio-message,.audio-back-link,.audio-file-count) {color:var(--minu-muted)}
+:root[data-minu-theme] .audio-primary {background:var(--minu-accent);border-color:var(--minu-accent);color:#101114}

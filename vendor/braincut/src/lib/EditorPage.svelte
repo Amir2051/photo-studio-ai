@@ -283,11 +283,35 @@
       leftPanelTab.set(tabs.left);
       bottomPanelTab.set(tabs.bottom);
     });
+    const appearancePresets: Record<string, { left: LeftPanelTab; bottom: BottomPanelTab }> = {
+      'Creator Studio': { left: 'effect-controls', bottom: 'project' },
+      'Cinema Studio': { left: 'color', bottom: 'effects' },
+      'Podcast Studio': { left: 'audio-mixer', bottom: 'project' },
+      'AI Studio': { left: 'analysis', bottom: 'mia' },
+      'Broadcast Studio': { left: 'production', bottom: 'project' }
+    };
+    let previousAppearanceTabs: { left: LeftPanelTab; bottom: BottomPanelTab } | undefined;
+    function applyAppearanceWorkspace() {
+      const name = document.documentElement.dataset.minuWorkspace ?? 'Original';
+      const preset = appearancePresets[name];
+      if (preset) {
+        previousAppearanceTabs ??= { left: get(leftPanelTab), bottom: get(bottomPanelTab) };
+        leftPanelTab.set(preset.left);
+        bottomPanelTab.set(preset.bottom);
+      } else if (previousAppearanceTabs) {
+        leftPanelTab.set(previousAppearanceTabs.left);
+        bottomPanelTab.set(previousAppearanceTabs.bottom);
+        previousAppearanceTabs = undefined;
+      }
+    }
+    applyAppearanceWorkspace();
+    window.addEventListener('minu:workspace', applyAppearanceWorkspace);
     const onExportFrame = () => void exportCurrentFrame();
     window.addEventListener('braincut:export-frame', onExportFrame);
 
     return () => {
       window.removeEventListener('braincut:export-frame', onExportFrame);
+      window.removeEventListener('minu:workspace', applyAppearanceWorkspace);
       unsubscribeWorkspace();
       unsubscribeOnboarding();
       if (onboardingTimer !== undefined) window.clearTimeout(onboardingTimer);
