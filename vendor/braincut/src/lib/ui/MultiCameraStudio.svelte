@@ -512,7 +512,7 @@
   }
   function buildGuestInviteUrl(slot: number): string {
     const room = roomFor(slot); const editorRoot = new URL(resolve('/'), location.origin);
-    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}&approval=1`;
+    return `${new URL('guest.html?v=3', editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}&approval=1`;
   }
   async function updateGuestInviteQr(slot: number) {
     const room = roomFor(slot); if (!room.roomCode || !room.guestToken) return;

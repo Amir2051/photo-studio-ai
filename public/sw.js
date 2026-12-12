@@ -1,4 +1,4 @@
-const CACHE_NAME = 'minu-studio-shell-v2';
+const CACHE_NAME = 'minu-studio-shell-v3';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -33,7 +33,7 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
+  if (url.origin !== self.location.origin || url.pathname.includes('/api/') || url.pathname.endsWith('/guest.html')) return;
   if (request.destination === 'document') {
     event.respondWith(
       fetch(request)
