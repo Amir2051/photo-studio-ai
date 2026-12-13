@@ -1,24 +1,20 @@
-# Mini Studio MediaMTX proof-of-concept.
-# Publisher and viewer passwords are injected by systemd EnvironmentFile.
+# Minu Studio MediaMTX live streaming.
+# Signed-in Supabase users are authorized by the private guest-signal callback.
 logLevel: info
 logDestinations: [stdout]
 readTimeout: 15s
 writeTimeout: 15s
 
-authMethod: internal
+# Authenticate each WebRTC action through the private guest-signal service.
+authMethod: http
+authHTTPAddress: http://127.0.0.1:18788/api/mediamtx/auth
+authHTTPExclude:
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: api
 authInternalUsers:
-  - user: studio-publisher
-    pass: ""
-    ips: []
-    permissions:
-      - action: publish
-        path: studio-live
-  - user: studio-viewer
-    pass: ""
-    ips: []
-    permissions:
-      - action: read
-        path: studio-live
   - user: any
     pass:
     ips: ["127.0.0.1", "::1"]

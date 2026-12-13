@@ -39,6 +39,53 @@ const validIceCandidate = candidate => candidate === null || (
 );
 const roomCode = () => randomBytes(5).toString('hex').toUpperCase();
 
+async function readJsonBody(req, maxBytes = 4096) {
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared > maxBytes) throw Object.assign(new Error('Request too large.'), { status: 413 });
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error('Request too large.'), { status: 413 });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw Object.assign(new Error('Request body must be valid JSON.'), { status: 400 }); }
+}
+
+async function handleMediaMTXAuth(req, res, registry) {
+  try {
+    if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+      return json(res, 415, { error: 'Content-Type must be application/json.' });
+    }
+    const input = await readJsonBody(req);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return json(res, 400, { error: 'Invalid stream authorization request.' });
+    }
+    if (input.protocol !== 'webrtc' || !['publish', 'read'].includes(input.action)) {
+      return json(res, 403, { error: 'Stream action is not allowed.' });
+    }
+    const path = typeof input.path === 'string' ? input.path : '';
+    const match = /^studio-live\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+    if (!match) return json(res, 403, { error: 'Stream path is not allowed.' });
+    const token = typeof input.token === 'string' && input.token.length <= 4096 ? input.token : '';
+    if (!token) return json(res, 401, { error: 'A signed-in Studio session is required.' });
+    let userId;
+    try { userId = await registry.authenticateUser(token); }
+    catch (error) {
+      const status = Number.isInteger(error?.status) ? error.status : 503;
+      return json(res, status, { error: status === 503 ? 'Studio authentication is temporarily unavailable.' : 'Studio session is invalid or expired.' });
+    }
+    if (!userId || userId.toLowerCase() !== match[1].toLowerCase()) {
+      return json(res, 403, { error: 'This stream belongs to a different Studio account.' });
+    }
+    return json(res, 200, {});
+  } catch (error) {
+    const status = Number.isInteger(error?.status) ? error.status : 400;
+    return json(res, status, { error: status === 413 ? 'Request too large.' : 'Invalid stream authorization request.' });
+  }
+}
+
 export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now = Date.now, maxRooms = MAX_ROOMS, maxGuests = MAX_GUESTS, allowedOrigins = [], turnUrls = [], turnSharedSecret = '', turnCredentialTtlSeconds = 3600, deviceRegistry = null, deviceRegistryOptions = {} } = {}) {
   function iceServers(roomCode) { const servers = [{ urls: ['stun:stun.l.google.com:19302'] }]; if (turnUrls.length && turnSharedSecret) { const expiry = Math.floor(now() / 1000) + turnCredentialTtlSeconds; const username = `${expiry}:${roomCode}`; const credential = createHmac('sha1', turnSharedSecret).update(username).digest('base64'); servers.push({ urls: turnUrls, username, credential }); } return servers; }
   const registry = deviceRegistry || createDeviceRegistry({ ...deviceRegistryOptions, now });
@@ -47,6 +94,10 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now 
   const roomCreationBuckets = new Map();
   const server = createServer((req, res) => {
     const origin = req.headers.origin || '';
+    if (req.method === 'POST' && req.url === '/api/mediamtx/auth') {
+      void handleMediaMTXAuth(req, res, registry);
+      return;
+    }
     if (req.url?.startsWith('/api/devices')) {
       const registryOriginAllowed = !allowedOrigins.length || (!!origin && allowedOrigins.includes(origin));
       if (!registryOriginAllowed) return json(res, 403, { error: 'Origin not allowed.' }, origin);

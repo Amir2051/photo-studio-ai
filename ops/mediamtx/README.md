@@ -17,8 +17,9 @@ Installed on the OVH VPS `vps-eebd830d` on 2026-12-10:
 
 ## Endpoints
 
-- WHIP publish: `https://stream.safenestt.com/studio-live/whip`
-- WHEP view: `https://stream.safenestt.com/studio-live/whep`
+- WHIP publish: `https://stream.safenestt.com/studio-live/<user-id>/whip`
+- WHEP view: `https://stream.safenestt.com/studio-live/<user-id>/whep`
+- `<user-id>` is filled from the signed-in Supabase account by Minu Studio.
 - WebRTC ICE: UDP 8189 (TCP 8189 fallback)
 - MediaMTX HTTP handshake: loopback `127.0.0.1:8889`, exposed through Nginx HTTPS.
 - Control API: loopback `127.0.0.1:9997` only.
@@ -27,18 +28,14 @@ In Mini Studio, use **Use MediaMTX · OVH** to prefill the WHIP and WHEP endpoin
 
 ## Authentication
 
-- `studio-publisher` can publish only to `studio-live`.
-- `studio-viewer` can read only `studio-live`.
-- The browser token fields accept `username:password` as a Bearer token.
-- Publisher and viewer credentials are separate.
-- Credentials are generated on the VPS and stored in:
-  - `/etc/mediamtx/credentials.env` (root:root, mode 0600)
-  - `/root/mediamtx-credentials.txt` (root:root, mode 0600)
-- To display the tokens on the VPS when needed: `sudo cat /root/mediamtx-credentials.txt`. Do not paste these tokens into Git, issue trackers, or public messages.
-- The Control API is not publicly exposed.
+- SafeNestT WHIP and WHEP use the signed-in Minu Studio account. The browser obtains that account's Supabase access token and addresses a private path, `studio-live/<user-id>`.
+- The private guest-signal service verifies each token with Supabase Auth and permits publish/read only when the token's user ID matches the path. No shared publisher or viewer credential is exposed to Studio users.
+- Supabase access tokens are short-lived; the Studio reads the current session when connecting. Sign in again if the session expires.
+- Custom WHIP/WHEP providers can still use their provider-issued bearer tokens in the optional token fields.
+- The MediaMTX authorization callback listens only on loopback at `127.0.0.1:18788`; the Control API remains loopback-only at `127.0.0.1:9997`.
 - MediaMTX recording is disabled to avoid duplicating Mini Studio's local recordings.
 - Nginx exposes the WHIP/WHEP `Location` response header so the browser can manage and delete its session.
-- MediaMTX WebRTC CORS allows all origins (`webrtcAllowOrigins: ["*"]`) so browser clients from any origin can reach the handshake. MediaMTX authentication still controls publish/read access; CORS does not grant stream permissions.
+- MediaMTX WebRTC CORS allows all origins (`webrtcAllowOrigins: ["*"]`). This lets browsers from any origin make the handshake; authenticated account-scoped authorization still controls publish/read access. CORS does not grant stream permissions.
 
 ## Service operations
 
