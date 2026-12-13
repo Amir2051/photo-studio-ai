@@ -66,8 +66,12 @@ async function handleMediaMTXAuth(req, res, registry) {
       return json(res, 403, { error: 'Stream action is not allowed.' });
     }
     const path = typeof input.path === 'string' ? input.path : '';
-    const match = /^studio-live\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+    const match = /^studio-live\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(whip|whep))?$/i.exec(path);
     if (!match) return json(res, 403, { error: 'Stream path is not allowed.' });
+    if (match[2]) {
+      const expectedAction = match[2].toLowerCase() === 'whip' ? 'publish' : 'read';
+      if (input.action !== expectedAction) return json(res, 403, { error: 'Stream action is not allowed for this endpoint.' });
+    }
     const token = typeof input.token === 'string' && input.token.length <= 4096 ? input.token : '';
     if (!token) return json(res, 401, { error: 'A signed-in Studio session is required.' });
     let userId;
