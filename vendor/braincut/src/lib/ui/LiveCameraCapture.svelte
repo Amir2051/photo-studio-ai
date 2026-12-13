@@ -8,6 +8,7 @@
   import { readBlob, remove as removeStoredFile, writeStream } from '#lib/media/opfs.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import CameraHardwareControls from './CameraHardwareControls.svelte';
+  import CameraCompanionPanel from './CameraCompanionPanel.svelte';
   import { importFiles } from '#lib/media/import.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { addTrack, canPlace, placeClips } from '#lib/project/ops.ts';
@@ -627,6 +628,7 @@
     <button class="refresh" onclick={refreshDevices} disabled={connected}>↻ Devices</button>
   </div>
   {#if connected}<CameraHardwareControls track={stream?.getVideoTracks()[0] ?? null} />{/if}
+  <CameraCompanionPanel />
   <div class="actions">
     {#if !connected}
       <button class="connect" onclick={connectCamera} disabled={!!phoneRoomCode || phoneRoomBusy}>Use this computer’s camera</button>

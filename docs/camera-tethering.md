@@ -27,4 +27,8 @@ Each vendor adapter should report its capabilities, support discovery and connec
 
 ## Hardware-free development
 
-The adapter API should include a simulator that supplies a generated camera feed and synthetic controls. This allows the Studio integration and status handling to be developed without physical cameras. Real hardware remains necessary to claim verified support for a specific model and firmware.
+The initial companion foundation is in `camera-companion/`: it binds to loopback, pairs a Studio browser with a one-time terminal code, stores only token hashes locally, and exposes a capability-checked adapter API. `npm run camera-companion:simulator` adds synthetic PTZ controls to exercise pairing and command flow. The simulator does not generate video. Real hardware remains necessary to claim verified support for a specific model and firmware.
+
+## Local companion foundation
+
+The local companion now runs as a Node service, pairs through a one-time code printed in the local terminal, restricts connections to loopback, checks the exact Studio origin and host, and stores only hashes of browser bearer tokens. Studio exposes pairing, device discovery, capability controls, and revocation in Live Camera and MultiCam. `camera-companion/contracts.d.ts` defines the adapter boundary and preview session shape for the next stage. The simulator exercises pairing and camera control requests without attached hardware; it does not produce video. See `camera-companion/README.md` for setup and operating details.

@@ -7,6 +7,7 @@
   import { recordingFile } from '#lib/media/recording.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import CameraHardwareControls from './CameraHardwareControls.svelte';
+  import CameraCompanionPanel from './CameraCompanionPanel.svelte';
   import { resolveWhipSessionUrl } from '#lib/media/whip-session.ts';
   import { resolveWhepSessionUrl } from '#lib/media/whep-session.ts';
   import { importFiles } from '#lib/media/import.ts';
@@ -1063,6 +1064,7 @@
       {/if}
     {:else}<p class="preflight-empty">Connect a camera to unlock its live image controls. Each camera keeps its own look.</p>{/if}
     <small>Adjustments preview live and are baked into the program recording and each camera’s separate recording. Audio stays on its original camera track.</small>
+    <CameraCompanionPanel />
   </details>
 
   <div class="multicam-actions"><span>{availableCameraSources().length} CONNECTED CAMERAS</span><span>{productionRooms.filter((room) => !!roomSource(room.slot)).length} / 4 PHONE BAYS LIVE</span>{#if recording}<button class="stop" onclick={stopRecording}>■ Stop recording</button>{:else}<button class="record" onclick={startRecording} disabled={!availableCameraSources().length || recordingStarting}>{recordingStarting ? 'Preparing cameras…' : '● Record all connected cameras'}</button>{/if}</div>
