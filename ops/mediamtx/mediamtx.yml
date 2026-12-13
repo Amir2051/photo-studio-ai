@@ -9,11 +9,7 @@ writeTimeout: 15s
 authMethod: http
 authHTTPAddress: http://127.0.0.1:18789/api/mediamtx/auth
 authHTTPExclude:
-  - user: any
-    pass:
-    ips: ["127.0.0.1", "::1"]
-    permissions:
-      - action: api
+  - action: api
 authInternalUsers:
   - user: any
     pass:
