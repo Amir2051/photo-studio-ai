@@ -98,7 +98,7 @@
 
   async function waitForPreviewFrame(video: HTMLVideoElement, activeStream: MediaStream, metadataTimeoutMs = 5000, frameTimeoutMs = 4000): Promise<void> {
     const track = activeStream.getVideoTracks()[0];
-    if (!track || track.readyState !== 'live') throw new Error('The camera opened without an active video track. Check the camera privacy shutter and selected device.');
+    if (!track || track.readyState !== 'live') throw new Error('The video source opened without an active video track. Check the camera privacy shutter and selected device.');
     if (video.readyState < HTMLMediaElement.HAVE_METADATA || !video.videoWidth || !video.videoHeight) {
       await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => { cleanup(); reject(new Error('The camera connected but did not provide video dimensions. Check the camera shutter, device selection, and browser permission.')); }, metadataTimeoutMs);
@@ -116,7 +116,7 @@
     }
     if (video.paused) await video.play();
     if (!video.videoWidth || !video.videoHeight || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      throw new Error('The camera opened, but no picture is arriving yet. Check the privacy shutter or choose another camera.');
+      throw new Error('The video source opened, but no picture is arriving yet. Check the privacy shutter or choose another camera.');
     }
     if ('requestVideoFrameCallback' in video) {
       await new Promise<void>((resolve, reject) => {

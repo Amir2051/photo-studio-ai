@@ -205,10 +205,14 @@ describe('guest room signaling', () => {
     otherHost.send(JSON.stringify({ type: 'invite-guests' }));
     const otherInvite = await nextMessage(otherHost, 'guest-invite');
     const foreignDevice = new WebSocket(`${ws}?room=${otherRoom.roomCode}&role=guest&token=${otherInvite.guestToken}`);
-    await nextMessage(foreignDevice, 'guest-ready');
-    const rejected = nextMessage(foreignDevice, 'device-auth-result');
+    const foreignReady = await nextMessage(foreignDevice, 'guest-ready');
     foreignDevice.send(JSON.stringify({ type: 'device-auth', credential: 'approved-device' }));
-    expect((await rejected).ok).toBe(false);
+    const downgraded = await nextMessage(foreignDevice, 'device-auth-result');
+    expect(downgraded.ok).toBe(false);
+    expect(downgraded.error).toMatch(/joining as an invited guest/i);
+    const offer = nextMessage(foreignDevice, 'offer');
+    otherHost.send(JSON.stringify({ type: 'offer', guestId: foreignReady.guestId, sdp: 'invited-guest-offer' }));
+    expect((await offer).sdp).toBe('invited-guest-offer');
     foreignDevice.close(); otherHost.close();
   });
 

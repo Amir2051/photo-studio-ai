@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const LibraryToolsPanel = React.lazy(() => import('../components/LibraryToolsPanel'));
 const VideoStudioFrame = React.lazy(() => import('../components/VideoStudioFrame'));
+const MediaCreatorStudio = React.lazy(() => import('../components/MediaCreatorStudio'));
 const CloudSyncPanel = React.lazy(() => import('../components/CloudSyncPanel'));
 const MiaControlCenter = React.lazy(() => import('../components/MiaControlCenter'));
 const ClientGalleryPanel = React.lazy(() => import('../components/ClientGalleryPanel'));
@@ -2317,6 +2318,14 @@ export default function Home(): React.JSX.Element {
       );
     }
   };
+
+  if (activeSection === 'podcast') {
+    return (
+      <React.Suspense fallback={<main className="auth-screen">Loading Podcast Studio...</main>}>
+        <MediaCreatorStudio initialSuite="podcast" onBack={() => setActiveSection('home')} />
+      </React.Suspense>
+    );
+  }
 
   if (activeSection === 'creator') {
     return (
