@@ -120,24 +120,20 @@
       </button>
       <span class="sep"></span>
     {/if}
-    <span class="status-item credit">
-      made with <span class="heart">&hearts;</span> by
-      <a href="https://studio.safenestt.com" target="_blank" rel="noopener">Braian Plaku</a>
-    </span>
   </div>
 </div>
 
 <style>
   .status-bar {
-    height: var(--statusbar-h);
-    background: var(--bg-surface);
-    border-top: 1px solid var(--border);
+    height: 28px;
+    background: #151619;
+    border-top: 1px solid #292b30;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 10px;
-    font-size: 10.5px;
-    color: var(--text-muted);
+    font-size: 10px;
+    color: #9699a2;
     flex-shrink: 0;
     user-select: none;
     font-family: var(--font-editor);
@@ -172,8 +168,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 17px;
-    height: 17px;
+    min-width: 20px;
+    height: 19px;
     padding: 0 3px;
     border: 1px solid var(--border);
     border-radius: 3px;
@@ -238,23 +234,4 @@
     animation: pulse 1.5s infinite;
   }
 
-  .credit a {
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .credit a:hover {
-    color: var(--accent-hover);
-  }
-
-  .heart {
-    color: var(--error);
-    font-size: 11px;
-  }
-
-  @media (max-width: 900px) {
-    .credit {
-      display: none;
-    }
-  }
 </style>

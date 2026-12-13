@@ -1,0 +1,54 @@
+# Minu Studio MediaMTX live streaming.
+# Signed-in Supabase users are authorized by the private guest-signal callback.
+logLevel: info
+logDestinations: [stdout]
+readTimeout: 15s
+writeTimeout: 15s
+
+# Authenticate each WebRTC action through the private guest-signal service.
+authMethod: http
+authHTTPAddress: http://127.0.0.1:18789/api/mediamtx/auth
+authHTTPExclude:
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: api
+authInternalUsers:
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: api
+
+api: true
+apiAddress: 127.0.0.1:9997
+metrics: false
+pprof: false
+playback: false
+
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+webrtcEncryption: false
+# Authentication is enforced by MediaMTX; allow browser clients from any origin.
+webrtcAllowOrigins: ["*"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: ["stream.safenestt.com"]
+webrtcICEServers2:
+  - url: stun:stun.l.google.com:19302
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 2s
+
+paths:
+  studio-live:
+    source: publisher
+    overridePublisher: false
+    record: false

@@ -92,15 +92,15 @@
 
 <style>
   .tool-strip {
-    min-height: 62px;
+    min-height: 66px;
     flex-shrink: 0;
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 14px;
     padding: 6px 12px;
-    background: linear-gradient(90deg, var(--bg-surface), #0a1221);
-    border-bottom: 1px solid var(--border);
+    background: #151619;
+    border-bottom: 1px solid #292b30;
     overflow-x: auto;
     overflow-y: hidden;
   }
@@ -153,10 +153,10 @@
   }
 
   .tool-btn.active {
-    background: var(--accent-dim);
-    color: var(--accent);
-    border-color: rgba(141, 165, 255, 0.32);
-    box-shadow: inset 0 -2px 0 var(--accent);
+    background: #282a32;
+    color: #c7ceff;
+    border-color: #42465a;
+    box-shadow: inset 0 0 0 1px #353849;
   }
 
   .tool-btn:disabled {
@@ -187,9 +187,9 @@
   }
 
   .action-primary {
-    color: var(--accent);
-    border-color: rgba(141, 165, 255, 0.3);
-    background: var(--accent-dim);
+    color: #c7ceff;
+    border-color: #454a61;
+    background: #282a32;
   }
 
   .action-primary:hover:not(:disabled) {

@@ -3,6 +3,7 @@
   import { get } from 'svelte/store';
   import { importFiles } from '#lib/media/import.ts';
   import { recordingFile, supportedRecordingMimeType } from '#lib/media/recording.ts';
+  import { readBlob, remove as removeStoredFile, writeStream } from '#lib/media/opfs.ts';
   import { getBlobForMedia } from '#lib/media/sources.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
   import { readDrag, endDrag } from '#lib/editor/drag.ts';
@@ -22,6 +23,9 @@
     offset: number;
   };
   type WindowLayout = { x: number; y: number; w: number; h: number };
+  type LiveLook = { brightness: number; contrast: number; saturation: number; grayscale: number };
+  type CaptureRecorder = { index: number; recorder: MediaRecorder; chunks: Blob[]; cleanup: () => void; sink?: WritableStreamDefaultWriter<FileSystemWriteChunkType>; sinkKey?: string; storageError?: unknown; pendingWrites: Promise<void> };
+  const DEFAULT_LIVE_LOOK: LiveLook = { brightness: 1, contrast: 1, saturation: 1, grayscale: 0 };
   type LayoutMode = 'grid' | 'focus' | 'horizontal' | 'vertical' | 'free';
   type WindowGesture = {
     index: number;
@@ -52,6 +56,7 @@
   let microphoneDevices = $state<MediaDeviceInfo[]>([]);
   let cameraDeviceIds = $state(['', '', '', '']);
   let liveStreams = $state.raw<Array<MediaStream | null>>([null, null, null, null]);
+  let liveLooks = $state<LiveLook[]>(Array.from({ length: 4 }, () => ({ ...DEFAULT_LIVE_LOOK })));
   let microphoneDeviceId = $state('');
   let microphoneStream = $state.raw<MediaStream | null>(null);
   let microphoneLevel = $state(0);
@@ -67,7 +72,7 @@
   let microphoneMonitorContext: AudioContext | null = null;
   let microphoneAnalyser: AnalyserNode | null = null;
   let microphoneMonitorFrame = 0;
-  let captureRecorders: Array<{ index: number; recorder: MediaRecorder; chunks: Blob[] }> = [];
+  let captureRecorders: CaptureRecorder[] = [];
   let microphoneRecorder: MediaRecorder | null = null;
   let microphoneChunks: Blob[] = [];
   let isRecording = $state(false);
@@ -199,7 +204,7 @@
     if (syncTimer) clearInterval(syncTimer);
     if (recordingTimer) clearInterval(recordingTimer);
     navigator.mediaDevices?.removeEventListener?.('devicechange', refreshCaptureDevices);
-    for (const item of captureRecorders) if (item.recorder.state !== 'inactive') { item.recorder.onstop = null; item.recorder.stop(); }
+    for (const item of captureRecorders) { if (item.recorder.state !== 'inactive') { item.recorder.onstop = null; item.recorder.stop(); } item.cleanup(); }
     if (microphoneRecorder && microphoneRecorder.state !== 'inactive') { microphoneRecorder.onstop = null; microphoneRecorder.stop(); }
     for (const item of hostAudioRecorders) if (item.recorder.state !== 'inactive') { item.recorder.onstop = null; item.recorder.stop(); }
     for (const stream of liveStreams) stream?.getTracks().forEach((track) => track.stop());
@@ -599,20 +604,67 @@
     return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
   }
 
-  function startPodcastRecording() {
+  function liveLookCss(index: number) {
+    const look = liveLooks[index] ?? DEFAULT_LIVE_LOOK;
+    return 'brightness(' + look.brightness + ') contrast(' + look.contrast + ') saturate(' + look.saturation + ') grayscale(' + look.grayscale + ')';
+  }
+
+  function updateLiveLook(index: number, patch: Partial<LiveLook>) {
+    liveLooks = liveLooks.map((look, slot) => slot === index ? { ...look, ...patch } : look);
+  }
+
+  async function startPodcastRecording() {
     if (isRecording || recordingBusy) return;
     const connected = liveStreams.map((stream, index) => ({ stream, index })).filter((item) => item.stream);
     if (!connected.length) { status = 'Connect at least one live camera before recording.'; return; }
     if (typeof MediaRecorder === 'undefined') { status = 'This browser does not support local media recording.'; return; }
     try {
-      captureRecorders = connected.map(({ stream, index }) => {
+      const diskRecordingSupported = typeof FileSystemFileHandle !== 'undefined' && 'createWritable' in FileSystemFileHandle.prototype && !!navigator.storage?.getDirectory;
+      captureRecorders = await Promise.all(connected.map(async ({ stream, index }) => {
+        const video = liveVideoEls[index];
+        if (!video) throw new Error(angleSlots[index].label + ' preview is not ready.');
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(2, video.videoWidth || stream!.getVideoTracks()[0]?.getSettings().width || 1280);
+        canvas.height = Math.max(2, video.videoHeight || stream!.getVideoTracks()[0]?.getSettings().height || 720);
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Could not prepare the ' + angleSlots[index].label + ' live-look recorder.');
+        let stopped = false;
+        let frame = 0;
+        const draw = () => {
+          if (stopped) return;
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth && video.videoHeight) {
+            context.filter = liveLookCss(index);
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            context.filter = 'none';
+          }
+          frame = requestAnimationFrame(draw);
+        };
+        draw();
+        const processedVideo = canvas.captureStream(30);
+        const output = new MediaStream([...processedVideo.getVideoTracks(), ...stream!.getAudioTracks().filter((track) => track.readyState === 'live')]);
+        const cleanup = () => {
+          stopped = true;
+          cancelAnimationFrame(frame);
+          processedVideo.getTracks().forEach((track) => track.stop());
+        };
         const mime = recorderMime(['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']);
-        const recorder = new MediaRecorder(stream!, mime ? { mimeType: mime } : undefined);
-        const item = { index, recorder, chunks: [] as Blob[] };
-        recorder.ondataavailable = (event) => { if (event.data.size) item.chunks.push(event.data); };
+        const recorder = new MediaRecorder(output, mime ? { mimeType: mime } : undefined);
+        const item: CaptureRecorder = { index, recorder, chunks: [], cleanup, pendingWrites: Promise.resolve() };
+        if (diskRecordingSupported) {
+          item.sinkKey = `recordings/${crypto.randomUUID()}-camera-${index}.webm`;
+          item.sink = (await writeStream(item.sinkKey)).getWriter();
+        }
+        recorder.ondataavailable = (event) => {
+          if (!event.data.size) return;
+          if (item.sink) {
+            item.pendingWrites = item.pendingWrites.then(() => item.sink!.write(event.data)).catch((error) => {
+              status = `Long recording storage failed on ${angleSlots[index].label}: ${error instanceof Error ? error.message : 'browser storage is full'}. Stop recording and free storage.`;
+            });
+          } else item.chunks.push(event.data);
+        };
         recorder.onerror = () => { status = `Recording error on ${angleSlots[index].label}. Stop the session and check the camera.`; };
         return item;
-      });
+      }));
       hostAudioRecorders = hostAudioStreams.map((stream, index) => ({ stream, index })).filter((item) => item.stream && hostAudioRoutes[item.index] === 'live').map(({ stream, index }) => {
         const mime = supportedRecordingMimeType((type) => MediaRecorder.isTypeSupported(type));
         const recorder = new MediaRecorder(stream!, mime ? { mimeType: mime } : undefined);
@@ -630,16 +682,16 @@
       }
       recordingStartTime = get(playhead);
       recordingStartedAt = Date.now();
-      captureRecorders.forEach((item) => item.recorder.start(250));
+      captureRecorders.forEach((item) => item.recorder.start(1000));
       hostAudioRecorders.forEach((item) => item.recorder.start(250));
       microphoneRecorder?.start(250);
       recordingElapsed = 0;
       isRecording = true;
       const hostMicCount = hostAudioRecorders.length;
-      status = `Recording ${connected.length} camera angle(s) + ${hostMicCount} participant mic(s)${microphoneRecorder ? ' + room microphone' : ''}. All stems share one start time.`;
+      status = `Recording ${connected.length} camera angle(s) + ${hostMicCount} participant mic(s)${microphoneRecorder ? ' + room microphone' : ''}. Camera video streams to browser storage for long sessions. All stems share one start time.`;
       recordingTimer = setInterval(() => { recordingElapsed = Date.now() - recordingStartedAt; }, 200);
     } catch (error) {
-      captureRecorders.forEach((item) => { if (item.recorder.state !== 'inactive') item.recorder.stop(); });
+      captureRecorders.forEach((item) => { if (item.recorder.state !== 'inactive') item.recorder.stop(); item.cleanup(); });
       if (microphoneRecorder && microphoneRecorder.state !== 'inactive') microphoneRecorder.stop();
       captureRecorders = [];
       hostAudioRecorders.forEach((item) => { if (item.recorder.state !== 'inactive') item.recorder.stop(); });
@@ -661,6 +713,17 @@
     });
   }
 
+  async function finishCaptureRecorder(item: CaptureRecorder): Promise<Blob> {
+    await finishRecorder(item.recorder, item.chunks);
+    if (!item.sink || !item.sinkKey) return new Blob(item.chunks, { type: item.recorder.mimeType || 'video/webm' });
+    await item.pendingWrites;
+    if (item.storageError) throw new Error('Camera recording could not be saved because browser storage ran out or stopped accepting data.');
+    await item.sink.close();
+    const blob = await readBlob(item.sinkKey);
+    if (!blob) throw new Error('The camera recording could not be read from browser storage.');
+    return blob;
+  }
+
   async function stopPodcastRecording() {
     if (!isRecording || recordingBusy) return;
     recordingBusy = true;
@@ -670,7 +733,7 @@
     status = 'Finalizing synchronized camera and microphone files…';
     try {
       const jobs = captureRecorders.map(async (item) => {
-        const blob = await finishRecorder(item.recorder, item.chunks);
+        const blob = await finishCaptureRecorder(item);
         if (!blob.size) return null;
         const label = angleSlots[item.index].label;
         return { index: item.index, file: recordingFile(blob, blob.type, new Date(), `podcast-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`) };
@@ -690,6 +753,7 @@
       const files = [...completedCameraFiles.map((item) => item.file), ...completedHostAudioFiles.map((item) => item.file), ...(audioFile ? [audioFile] : [])];
       if (!files.length) throw new Error('No media data was captured. Check the connected devices and try again.');
       const imported = await importFiles(files);
+      await Promise.all(captureRecorders.map((item) => item.sinkKey ? removeStoredFile(item.sinkKey) : Promise.resolve()));
       const seq = get(activeSequence);
       if (!seq) throw new Error('Open a sequence before recording. The captured files are imported into the media bin.');
       let selectedClipIds: string[] = [];
@@ -745,6 +809,7 @@
     } catch (error) {
       status = error instanceof Error ? error.message : 'Could not import the podcast recordings.';
     } finally {
+      captureRecorders.forEach((item) => item.cleanup());
       captureRecorders = [];
       hostAudioRecorders = [];
       microphoneRecorder = null;
@@ -1109,7 +1174,7 @@
 
         <div class="angle-video">
           {#if liveStreams[i]}
-            <video bind:this={liveVideoEls[i]} autoplay muted playsinline class="live-preview"></video>
+            <video bind:this={liveVideoEls[i]} autoplay muted playsinline class="live-preview" style={`filter:${liveLookCss(i)}`}></video>
             <span class="source-chip">LIVE INPUT · {angle.media?.name ?? 'CAMERA'}</span>
           {:else if angle.media}
             <video bind:this={videoEls[i]} muted playsinline preload="metadata" draggable={!!angle.media} ondragstart={(event) => onAngleDragStart(i, event)}></video>
@@ -1148,6 +1213,17 @@
             {/if}
             <button type="button" class="window-size-button" aria-label={`Focus ${angle.label}`} title="Focus this camera" onclick={() => { activeAngle = i; applyLayout('focus'); }}>↗</button>
           </div>
+          {#if liveStreams[i]}
+            <details class="live-look-settings">
+              <summary>Live image look · preview and recording</summary>
+              <div class="live-look-grid">
+                <label>Brightness <input type="range" min="0.6" max="1.5" step="0.01" value={liveLooks[i].brightness} oninput={(event) => updateLiveLook(i, { brightness: Number(event.currentTarget.value) })} /></label>
+                <label>Contrast <input type="range" min="0.6" max="1.6" step="0.01" value={liveLooks[i].contrast} oninput={(event) => updateLiveLook(i, { contrast: Number(event.currentTarget.value) })} /></label>
+                <label>Saturation <input type="range" min="0" max="1.8" step="0.01" value={liveLooks[i].saturation} oninput={(event) => updateLiveLook(i, { saturation: Number(event.currentTarget.value) })} /></label>
+                <label>Black &amp; white <input type="range" min="0" max="1" step="0.01" value={liveLooks[i].grayscale} oninput={(event) => updateLiveLook(i, { grayscale: Number(event.currentTarget.value) })} /></label>
+              </div>
+            </details>
+          {/if}
           {#if angle.media}
             <details class="angle-settings">
               <summary>Camera settings</summary>
@@ -1176,7 +1252,7 @@
   .studio-title{display:flex;align-items:center;gap:9px;min-width:0}.studio-title strong{display:block;font-size:15px;letter-spacing:-.02em}.studio-title small{display:block;margin-top:3px;color:var(--text-muted);font-size:10px}
   .live-dot{width:9px;height:9px;border-radius:50%;background:#34d399;box-shadow:0 0 0 4px #34d39922;flex:none}.studio-clock{font-size:9px;letter-spacing:.1em;color:var(--text-muted);font-weight:800}.studio-clock b{color:#34d399;margin-left:4px}
   .production-toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex:none}
-  .podcast-capture{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid #344258;border-radius:6px;background:linear-gradient(110deg,#152236,#101a29);color:#e7eef8;flex:none}
+  .podcast-capture{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid #303238;border-radius:9px;background:linear-gradient(110deg,#1d1f23,#18191d);color:#e7e9ef;flex:none}
   .capture-title{display:flex;align-items:center;gap:7px;margin-right:auto}.capture-title strong{font-size:9px;letter-spacing:.1em}.capture-title small{font-size:8px;color:#91a4bd}.capture-title b{font:700 12px var(--font-editor);font-variant-numeric:tabular-nums}
   .capture-led{width:7px;height:7px;border-radius:50%;background:#64748b}.capture-led.recording{background:#ef4444;box-shadow:0 0 0 4px #ef444433}
   .mic-select{display:flex;align-items:center;gap:6px;color:#aebdd0;font-size:8px}.mic-select select,.window-primary-actions>select[aria-label^="Live camera"]{max-width:150px;min-width:100px;border:1px solid #3c4d65;border-radius:4px;padding:5px;background:#172438;color:#d5e0ed;font-size:8px}
@@ -1186,18 +1262,18 @@
   .import-all{background:var(--accent);color:white;border-color:var(--accent);font-weight:800}.import-all input,.replace-angle input,.browse-camera input{display:none}
   .layout-presets{display:flex;gap:3px;padding:3px;border:1px solid var(--border);border-radius:6px;background:var(--bg-elevated)}.layout-presets button{padding:5px 8px;border:0;background:transparent;color:var(--text-muted)}.layout-presets button.chosen{background:var(--accent);color:white}
   .toolbar-spacer{flex:1}.take-main:disabled{opacity:.4;cursor:not-allowed}.take-main{background:#dc3654;color:white;border-color:#dc3654;font-weight:900;letter-spacing:.04em}
-  .producer-desk{flex:none;padding:9px 10px;border:1px solid #344258;border-radius:8px;background:linear-gradient(135deg,#111d2e,#0b1421);color:#e7eef8;display:flex;flex-direction:column;gap:8px}
+  .producer-desk{flex:none;padding:11px 12px;border:1px solid #303238;border-radius:10px;background:linear-gradient(135deg,#1a1b1f,#151619);color:#e7e9ef;display:flex;flex-direction:column;gap:8px}
   .desk-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.desk-heading>div{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}.desk-heading strong{font-size:9px;letter-spacing:.12em}.desk-heading small{font-size:8px;color:#91a4bd}.desk-status{display:flex;align-items:center;gap:5px;font-size:7px;font-weight:900;letter-spacing:.1em;color:#9aacc2}.desk-status i,.host-led{display:inline-block;width:7px;height:7px;border-radius:50%;background:#64748b}.desk-status.recording i,.host-led.hot{background:#ef4444;box-shadow:0 0 0 3px #ef444433;animation:desk-pulse 1.2s infinite}.host-led.ready{background:#34d399;box-shadow:0 0 0 3px #34d39922}
-  .host-audio-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.host-audio-strip{min-width:0;padding:8px;border:1px solid #34465f;border-radius:6px;background:#142238;display:flex;flex-direction:column;gap:7px}.host-audio-strip.host-recording{border-color:#b83a4a;box-shadow:inset 0 0 0 1px #b83a4a55}.host-audio-strip header{display:flex;align-items:center;gap:6px}.host-audio-strip header b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#f1f5fb}.host-audio-strip header small{margin-left:auto;font-size:6px;font-weight:900;letter-spacing:.05em;color:#91a4bd;white-space:nowrap}
+  .host-audio-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.host-audio-strip{min-width:0;padding:8px;border:1px solid #34465f;border-radius:6px;background:#202126;display:flex;flex-direction:column;gap:7px}.host-audio-strip.host-recording{border-color:#b83a4a;box-shadow:inset 0 0 0 1px #b83a4a55}.host-audio-strip header{display:flex;align-items:center;gap:6px}.host-audio-strip header b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#f1f5fb}.host-audio-strip header small{margin-left:auto;font-size:6px;font-weight:900;letter-spacing:.05em;color:#91a4bd;white-space:nowrap}
   .host-source,.host-route{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:7px;color:#9eb0c6}.host-source select,.host-route select{min-width:0;max-width:70%;border:1px solid #40516b;border-radius:3px;padding:4px;background:#0d192a;color:#dbe6f4;font-size:7px}.host-actions{display:flex;gap:4px}.desk-button{flex:1;min-width:0;border:1px solid #40516b;border-radius:3px;padding:5px 4px;background:#20334c;color:#dce8f6;font-size:7px;font-weight:800;cursor:pointer}.desk-button.connect{background:#1c5a4a;border-color:#287c65}.desk-button.solo{flex:0 0 42px}.desk-button.engaged{background:#9a303d;border-color:#c04452;color:white}.desk-button:disabled{opacity:.35;cursor:not-allowed}
   .host-meter-row{display:flex;align-items:center;gap:6px;color:#8ea3bd;font-size:6px;font-weight:900;letter-spacing:.06em}.host-meter{height:6px;flex:1;overflow:hidden;border-radius:99px;background:#26374d}.host-meter i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#34d399 0 65%,#fbbf24 80%,#ef4444);transition:width .08s}.host-meter-row b{width:25px;text-align:right;color:#c7d5e6;font-size:7px;font-variant-numeric:tabular-nums}
   .host-gain{display:flex;align-items:center;gap:6px;color:#91a4bd;font-size:6px;font-weight:900;letter-spacing:.08em}.host-gain input{min-width:0;flex:1;height:12px;accent-color:#5b9bd5}.host-gain output{width:32px;text-align:right;color:#e2ebf6;font-size:7px;font-variant-numeric:tabular-nums}.desk-footnote{font-size:7px;line-height:1.35;color:#8195ae}
   @keyframes desk-pulse{50%{box-shadow:0 0 0 5px #ef444411}}
-  .studio-stage{position:relative;isolation:isolate;flex:1;min-height:410px;overflow:hidden;border:1px solid var(--border);border-radius:9px;background:radial-gradient(ellipse at 50% 0%,#1c2c4422,transparent 65%),#080d16;touch-action:none}
+  .studio-stage{position:relative;isolation:isolate;flex:1;min-height:560px;overflow:hidden;border:1px solid var(--border);border-radius:9px;background:radial-gradient(ellipse at 50% 0%,#ffffff08,transparent 65%),#101114;touch-action:none}
   .stage-watermark{position:absolute;right:10px;bottom:7px;color:#8da1ba22;font-size:9px;letter-spacing:.18em;font-weight:900;pointer-events:none}
   .angle-card{position:absolute;z-index:2;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid #344258;border-radius:7px;background:#111a28;box-shadow:0 8px 24px #0005;transition:border-color .12s,box-shadow .12s}
   .angle-card.active{z-index:3;border-color:#e34b68;box-shadow:0 0 0 1px #e34b68,0 10px 28px #0008}.angle-card.empty-drop{border-style:dashed;border-color:#475569}.angle-card:focus-within{outline:1px solid var(--accent);outline-offset:1px}
-  .window-bar{height:32px;min-height:32px;display:flex;align-items:center;gap:6px;padding:0 6px;background:#182438;border-bottom:1px solid #344258;touch-action:pan-y}
+  .window-bar{height:32px;min-height:32px;display:flex;align-items:center;gap:6px;padding:0 6px;background:#202126;border-bottom:1px solid #303238;touch-action:pan-y}
   .drag-handle{width:20px;height:23px;display:grid;place-items:center;border:0;border-radius:3px;background:transparent;color:#9fb1c9;font-size:18px;cursor:grab;touch-action:none}.drag-handle:active{cursor:grabbing}
   .camera-index{font-size:8px;color:#8fa4bf;font-weight:900;letter-spacing:.08em;white-space:nowrap}.host-label{min-width:0;flex:1;border:1px solid transparent;border-radius:3px;background:transparent;color:#f4f7fb;padding:4px 5px;font-size:10px;font-weight:800}.host-label:focus{outline:1px solid var(--accent);background:#0d1726}
   .preview-select{border:1px solid #40516b;border-radius:3px;padding:4px 6px;background:#24334a;color:#c5d2e2;font-size:7px;font-weight:900;letter-spacing:.05em;white-space:nowrap}.preview-select.selected{background:#dc3654;border-color:#dc3654;color:white}
@@ -1208,15 +1284,55 @@
   .program-indicator{position:absolute;left:7px;bottom:7px;display:flex;align-items:center;gap:5px;padding:4px 7px;border-radius:3px;background:#b52642e8;color:white;font-size:7px;font-weight:900;letter-spacing:.08em}.program-indicator span{width:6px;height:6px;border-radius:50%;background:white}
   .empty-angle{width:100%;height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#94a3b8;gap:5px}.empty-camera{font-size:28px;color:#6f8db5}.empty-angle b{font-size:12px;color:#dce6f4}.empty-angle small{font-size:8px}
   .browse-camera,.replace-angle{border:1px solid #52647c;border-radius:4px;padding:5px 8px;color:#e4edf9;background:#1c2b40;font-size:8px;font-weight:800;cursor:pointer}
-  .window-controls{flex:none;display:flex;flex-direction:column;gap:4px;padding:5px 6px;background:#111a28;border-top:1px solid #2d3a4d}
+  .window-controls{flex:none;display:flex;flex-direction:column;gap:4px;padding:5px 6px;background:#18191d;border-top:1px solid #2b2d33}
   .window-primary-actions{display:flex;align-items:center;gap:5px;min-height:22px}.window-primary-actions select{min-width:0;max-width:145px;flex:1;border:1px solid #3c4d65;border-radius:4px;padding:4px 5px;background:#172438;color:#cbd7e6;font-size:8px}
   .replace-angle{padding:4px 7px}.take-button{margin-left:auto;border:1px solid #dc3654;border-radius:4px;background:#dc3654;color:white;padding:5px 11px;font-size:8px;font-weight:900;letter-spacing:.08em;cursor:pointer}
   .window-size-button{border:1px solid #3c4d65;border-radius:4px;background:#172438;color:#c5d2e2;padding:4px 7px;font-size:11px;cursor:pointer}.awaiting-media{font-size:8px;color:#8192a8}
-  .angle-settings{font-size:8px;color:#aebdd0}.angle-settings summary{cursor:pointer;user-select:none}.settings-row{display:flex;justify-content:space-between;align-items:center;gap:6px;padding-top:5px;color:#95a7bf}.offset{display:flex;align-items:center;gap:5px}.offset input{width:55px;border:1px solid #40516b;border-radius:3px;background:#0b1421;color:#f0f5fb;padding:3px;font-size:8px}
+  .live-look-settings,.angle-settings{font-size:8px;color:#aebdd0}.live-look-settings summary,.angle-settings summary{cursor:pointer;user-select:none}.live-look-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;padding:6px 2px}.live-look-grid label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:5px;color:#95a7bf;font-size:7px}.live-look-grid input{width:100%;min-width:0;accent-color:#5b9bd5}.settings-row{display:flex;justify-content:space-between;align-items:center;gap:6px;padding-top:5px;color:#95a7bf}.offset{display:flex;align-items:center;gap:5px}.offset input{width:55px;border:1px solid #40516b;border-radius:3px;background:#0b1421;color:#f0f5fb;padding:3px;font-size:8px}
   .resize-handle{position:absolute;right:0;bottom:0;width:19px;height:19px;border:0;background:linear-gradient(135deg,transparent 48%,#7e91aa 49%,#7e91aa 55%,transparent 56%,transparent 67%,#7e91aa 68%,#7e91aa 74%,transparent 75%);cursor:nwse-resize;touch-action:none;z-index:5}.resize-handle span{position:absolute;inset:0}
   .studio-footer{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;flex:none}.studio-workflow,.multicam-help{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--border);border-radius:5px;background:var(--bg-elevated);font-size:8px;color:var(--text-muted)}.studio-workflow b{color:#d6e1ef;font-size:7px;letter-spacing:.1em}.studio-workflow span{white-space:nowrap}.multicam-help{display:flex;align-items:flex-start;flex-direction:column;gap:3px}.multicam-help strong{color:var(--text-primary);font-size:9px}.multicam-help small{line-height:1.35}
   footer{min-height:24px;padding:6px 8px;border-radius:4px;background:var(--bg-elevated);font-size:9px;color:var(--text-muted);line-height:1.4;flex:none}.spinner{display:inline-block;width:8px;height:8px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;margin-right:7px;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
   @media(max-width:1100px){.host-audio-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   @media(max-width:900px){.studio-footer{grid-template-columns:1fr}.studio-stage{min-height:480px}.layout-presets button{padding:5px 6px}}
   @media(max-width:600px){.multicam{padding:8px}.studio-stage{min-height:620px}.angle-card{min-width:0}.studio-title strong{font-size:12px}.studio-title small{font-size:8px}.production-toolbar{gap:4px}.layout-presets button{font-size:8px;padding:5px 4px}.podcast-capture{gap:6px}.capture-title{flex-basis:100%}.mic-select{flex:1}.mic-select select{max-width:100%;min-width:0;flex:1}.host-audio-grid{grid-template-columns:1fr}.host-audio-strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}.host-audio-strip header{grid-column:1/-1}.host-actions{grid-column:1/-1}.host-meter-row,.host-gain{grid-column:1/-1}}
+  /* A calm graphite control surface with readable labels and consistent active states. */
+  .multicam{gap:12px}
+  .angle-card{border-color:#303238;border-radius:9px;background:#17181b}
+  .angle-card.active{border-color:#9aa8ff;box-shadow:0 0 0 1px #9aa8ff,0 12px 30px #0008}
+  .angle-video,.angle-video video{background:#090a0c}
+  .window-bar{height:36px;min-height:36px;padding:0 8px}
+  .camera-index,.angle-number{font-size:9px;color:#c0c3cc}
+  .preview-select,.window-primary-actions select,.window-size-button,.offset input,.mic-select select,.host-source select,.host-route select{border-color:#3a3c43;background:#22242a;color:#e5e6eb}
+  .preview-select,.window-primary-actions select,.mic-select select{font-size:9px}
+  .preview-select.selected{background:#383d53;border-color:#7987e5;color:#e8ebff}
+  .host-label{font-size:11px}
+  .window-controls{gap:6px;padding:7px 8px}
+  .replace-angle,.browse-camera,.take-button,.capture-connect,.capture-disconnect,.capture-record,.capture-stop,.desk-button{font-size:9px;border-radius:5px}
+  .replace-angle,.browse-camera,.window-size-button,.capture-connect,.capture-disconnect{border-color:#393b42;background:#25272d;color:#e5e6eb}
+  .take-button,.take-main{background:#d9495e;border-color:#d9495e;color:#fff}
+  .live-look-settings,.angle-settings{font-size:10px;color:#c0c3cc}
+  .live-look-grid label,.settings-row,.host-source,.host-route,.mic-select{font-size:9px;color:#b8bbc4}
+  .live-look-grid input,.host-gain input{accent-color:#9aa8ff}
+  .live-look-grid{gap:8px 10px;padding:8px 2px}
+  .offset input{font-size:9px}
+  .capture-title strong,.desk-heading strong{font-size:10px}
+  .capture-title small,.capture-note,.desk-heading small,.desk-footnote{font-size:9px;color:#a5a8b1}
+  .capture-connect,.capture-disconnect,.capture-record,.capture-stop{padding:7px 10px}
+  .desk-heading small{color:#a5a8b1}
+  .desk-status{font-size:8px;color:#b8bbc4}
+  .host-audio-strip{border-color:#33353c;border-radius:8px}
+  .host-audio-strip header b{font-size:10px;color:#f1f2f5}
+  .host-audio-strip header small,.host-meter-row,.host-gain{font-size:8px;color:#b8bbc4}
+  .host-source select,.host-route select{font-size:9px}
+  .desk-button{padding:6px 7px;background:#292b32;border-color:#3b3d46;color:#e9eaf0}
+  .desk-button.connect{background:#25392f;border-color:#3c6953;color:#b7e5cb}
+  .host-meter{background:#303238}
+  .host-meter i{background:linear-gradient(90deg,#72d9ad 0 65%,#f3c779 80%,#ff8298)}
+  .host-gain output,.host-meter-row b{font-size:9px;color:#e2e3e8}
+  .import-all{background:#aab5ff;border-color:#aab5ff;color:#15161a}
+  .layout-presets button.chosen{background:#3b4056;color:#eef0ff}
+  .studio-workflow,.multicam-help{font-size:9px;background:#1d1f23;border-color:#303238}
+  .studio-workflow b{font-size:8px;color:#d8dae1}
+  .multicam-help strong{font-size:10px}
+  footer{background:#1d1f23;border:1px solid #303238;color:#b8bbc4}
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import '../app.css';
+  import '../../../../src/lib/minu-appearance.css';
   import Toast from '#lib/ui/Toast.svelte';
   import { onMount } from 'svelte';
   import { browser } from '$app/env';
@@ -23,18 +24,24 @@
   });
 
   onMount(() => {
-    if (browser && 'serviceWorker' in navigator) {
+    if (!browser) return;
+    const unsubscribeTheme = preferences.subscribe((prefs) => {
+      document.documentElement.dataset.minuTheme = prefs.theme;
+    });
+
+    if ('serviceWorker' in navigator) {
       const appRoot = new URL(resolve('/'), location.origin);
       navigator.serviceWorker.register(new URL('service-worker.js', appRoot), { scope: resolve('/') }).catch(() => {});
 
       // keep the service worker's ffmpeg mirror config in sync
-      const unsubscribe = preferences.subscribe((prefs) => {
+      const unsubscribeConfig = preferences.subscribe((prefs) => {
         navigator.serviceWorker.ready
           .then((reg) => reg.active?.postMessage({ type: 'ffmpeg-config', mirror: prefs.ffmpegMirror }))
           .catch(() => {});
       });
-      return () => unsubscribe();
+      return () => { unsubscribeTheme(); unsubscribeConfig(); };
     }
+    return () => unsubscribeTheme();
   });
 </script>
 

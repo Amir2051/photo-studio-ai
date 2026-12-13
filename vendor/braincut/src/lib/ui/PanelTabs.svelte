@@ -47,11 +47,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    height: 38px;
-    border-bottom: 1px solid var(--border);
-    padding: 0 3px;
+    height: 42px;
+    border-bottom: 1px solid #2b2d33;
+    padding: 0 6px;
     flex-shrink: 0;
-    background: var(--bg-surface);
+    background: #17181b;
   }
 
   .tabs {
@@ -69,11 +69,13 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 7px 13px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-muted);
+    padding: 8px 12px;
+    font-size: 11px;
+    font-weight: 650;
+    color: #858993;
     white-space: nowrap;
+    border-radius: 6px 6px 0 0;
+    transition: color 120ms ease, background 120ms ease;
   }
 
   .panel-tab:hover {
@@ -81,8 +83,8 @@
   }
 
   .panel-tab.active {
-    color: var(--text-primary);
-    background: var(--bg-hover);
+    color: #f3f4f7;
+    background: #22242a;
     box-shadow: inset 0 -2px 0 var(--accent);
   }
 

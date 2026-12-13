@@ -150,10 +150,10 @@
 
 <style>
   .topbar {
-    height: var(--topbar-h);
-    background: linear-gradient(90deg, #0d172b 0%, #101b31 55%, #111a2d 100%);
-    border-bottom: 1px solid var(--border);
-    box-shadow: 0 5px 22px rgba(0, 0, 0, 0.18);
+    height: 54px;
+    background: #17181b;
+    border-bottom: 1px solid #292b30;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -240,8 +240,12 @@
   .workspaces {
     display: flex;
     align-items: center;
-    gap: 1px;
+    gap: 3px;
     flex-shrink: 0;
+    padding: 3px;
+    border: 1px solid #2a2c31;
+    border-radius: 8px;
+    background: #111215;
   }
 
   .tool-btn {
@@ -260,9 +264,9 @@
   }
 
   .tool-btn.active {
-    background: var(--accent-dim);
-    color: var(--accent);
-    box-shadow: inset 0 -2px 0 var(--accent);
+    background: #282a31;
+    color: #f4f5ff;
+    box-shadow: inset 0 0 0 1px #3c4051;
   }
 
   .help-action { position: relative; }
@@ -291,24 +295,25 @@
     gap: 6px;
     flex-shrink: 0;
     padding: 7px 12px;
-    border: 1px solid rgba(74, 222, 128, 0.62);
-    border-radius: 8px;
-    background: linear-gradient(135deg, #166534, #15803d);
-    color: #f0fdf4;
+    border: 1px solid #3c4050;
+    border-radius: 7px;
+    background: #242630;
+    color: #e9ebff;
     font-size: 11.5px;
     font-weight: 750;
     letter-spacing: 0.01em;
-    box-shadow: 0 2px 10px rgba(22, 163, 74, 0.2);
+    box-shadow: 0 2px 10px rgba(126, 143, 255, 0.12);
     white-space: nowrap;
   }
 
   .phone-connect-btn:hover {
-    background: linear-gradient(135deg, #15803d, #16a34a);
+    background: #303341;
     color: #ffffff;
+    border-color: #555b73;
   }
 
   .phone-connect-btn:focus-visible {
-    outline: 2px solid #86efac;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
@@ -335,9 +340,10 @@
   }
 
   .action-btn.accent {
-    background: linear-gradient(135deg, #91a8ff, #a68cff);
-    color: #0a1020;
-    box-shadow: 0 3px 12px rgba(119, 137, 255, 0.22);
+    background: linear-gradient(135deg, #aeb9ff, #9eabff);
+    color: #141622;
+    box-shadow: 0 3px 12px rgba(119, 137, 255, 0.18);
+    font-weight: 750;
   }
 
   .action-btn.accent:hover:not(:disabled) {

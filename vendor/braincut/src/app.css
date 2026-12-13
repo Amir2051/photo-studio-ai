@@ -8,19 +8,19 @@
 @import "tailwindcss";
 
 :root {
-  --bg-deep: #080d19;
-  --bg-surface: #0d1526;
-  --bg-elevated: #121e33;
-  --bg-hover: #1b2b47;
-  --border: #263753;
-  --border-focus: #8da5ff;
-  --text-primary: #e6edff;
-  --text-secondary: #aab9d4;
-  --text-muted: #7486a6;
-  --accent: #8da5ff;
-  --accent-hover: #b2c1ff;
-  --accent-dim: rgba(111, 137, 255, 0.16);
-  --success: #6ed8b0;
+  --bg-deep: #101114;
+  --bg-surface: #16171a;
+  --bg-elevated: #1d1f23;
+  --bg-hover: #282a30;
+  --border: #2b2d33;
+  --border-focus: #9aa8ff;
+  --text-primary: #f1f2f5;
+  --text-secondary: #b8bbc4;
+  --text-muted: #858993;
+  --accent: #9aa8ff;
+  --accent-hover: #bdc5ff;
+  --accent-dim: rgba(126, 143, 255, 0.16);
+  --success: #72d9ad;
   --warning: #f3c779;
   --error: #ff8298;
   --syntax-command: #7eb8ff;
@@ -33,9 +33,9 @@
   --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
   --font-editor: 'JetBrains Mono', monospace;
   --font-brand: 'Instrument Serif', serif;
-  --topbar-h: 48px;
-  --toolbar-h: 38px;
-  --statusbar-h: 26px;
+  --topbar-h: 54px;
+  --toolbar-h: 66px;
+  --statusbar-h: 28px;
   --sidebar-w: 260px;
   --radius-sm: 5px;
   --radius-md: 7px;
@@ -120,7 +120,7 @@ html, body {
 }
 
 ::selection {
-  background: rgba(209, 154, 102, 0.25);
+  background: rgba(154, 168, 255, 0.26);
 }
 
 ::-webkit-scrollbar {

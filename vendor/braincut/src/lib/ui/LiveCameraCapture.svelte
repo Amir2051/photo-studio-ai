@@ -5,6 +5,7 @@
   import QRCode from 'qrcode';
   import { get } from 'svelte/store';
   import { recordingFile } from '#lib/media/recording.ts';
+  import { readBlob, remove as removeStoredFile, writeStream } from '#lib/media/opfs.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
   import { importFiles } from '#lib/media/import.ts';
   import { createClipFromMedia } from '#lib/project/defaults.ts';
@@ -33,6 +34,11 @@
   let message = $state('Connect a laptop or external webcam to preview and record directly into this project.');
   let recorder: MediaRecorder | null = null;
   let chunks: Blob[] = [];
+  let recordingFinalizing = $state(false);
+  let recordingSink: WritableStreamDefaultWriter<FileSystemWriteChunkType> | null = null;
+  let recordingSinkKey: string | null = null;
+  let recordingWriteChain: Promise<void> = Promise.resolve();
+  let recordingStorageError: unknown = null;
   let startedAt = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
@@ -90,12 +96,12 @@
     if (videoElement) videoElement.srcObject = null;
   }
 
-  async function waitForPreviewFrame(video: HTMLVideoElement, activeStream: MediaStream): Promise<void> {
+  async function waitForPreviewFrame(video: HTMLVideoElement, activeStream: MediaStream, metadataTimeoutMs = 5000, frameTimeoutMs = 4000): Promise<void> {
     const track = activeStream.getVideoTracks()[0];
     if (!track || track.readyState !== 'live') throw new Error('The video source opened without an active video track. Check the camera privacy shutter and selected device.');
     if (video.readyState < HTMLMediaElement.HAVE_METADATA || !video.videoWidth || !video.videoHeight) {
       await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => { cleanup(); reject(new Error('The video source did not provide video dimensions. Check the camera shutter, device selection, and browser permission.')); }, 5000);
+        const timeout = window.setTimeout(() => { cleanup(); reject(new Error('The camera connected but did not provide video dimensions. Check the camera shutter, device selection, and browser permission.')); }, metadataTimeoutMs);
         const cleanup = () => {
           window.clearTimeout(timeout);
           video.removeEventListener('loadedmetadata', onReady);
@@ -114,7 +120,7 @@
     }
     if ('requestVideoFrameCallback' in video) {
       await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error('The video preview has dimensions but is not delivering frames. Check the physical shutter or try another camera.')), 4000);
+        const timeout = window.setTimeout(() => reject(new Error('The camera preview has dimensions but is not delivering frames. Check the physical shutter or try another camera.')), frameTimeoutMs);
         video.requestVideoFrameCallback(() => { window.clearTimeout(timeout); resolve(); });
       });
     }
@@ -334,57 +340,38 @@
     pc.onicecandidate = (event) => {
       if (phoneRoomSocket?.readyState === WebSocket.OPEN) phoneRoomSocket.send(JSON.stringify({ type: 'candidate', guestId, candidate: event.candidate?.toJSON() ?? null }));
     };
-    const remoteStream = new MediaStream();
-    let previewStarting = false;
-    const showRemoteVideo = async () => {
-      if (previewStarting || disposed || phonePeer !== pc) return;
-      previewStarting = true;
+    pc.ontrack = async (event) => {
+      if (event.track.kind !== 'video') return;
+      const remote = event.streams[0] ?? new MediaStream([event.track]);
+      if (!remote.getVideoTracks().length || phonePeer !== pc) return;
+      if (stream && stream !== remote) stream.getTracks().forEach((track) => track.stop());
+      stream = remote;
+      phoneCameraActive = true;
       try {
-        if (!videoElement) throw new Error('The phone video preview is not mounted. Close and reopen the camera panel, then reconnect.');
-        videoElement.srcObject = remoteStream;
+        if (!videoElement) throw new Error('The phone connected, but the preview panel is not mounted.');
+        videoElement.srcObject = remote;
         await videoElement.play();
-        await waitForPreviewFrame(videoElement, remoteStream);
-        if (disposed || phonePeer !== pc) return;
-        if (stream && stream !== remoteStream) stream.getTracks().forEach((track) => track.stop());
-        stream = remoteStream;
-        phoneCameraActive = true;
-        connected = true;
-        const track = remoteStream.getVideoTracks()[0];
-        track?.addEventListener('ended', () => {
-          if (phonePeer !== pc) return;
-          releaseCamera();
-          phoneRoomStatus = 'Phone video ended';
-          message = 'Phone camera stopped. Reconnect it from the phone.';
-        }, { once: true });
-        message = 'Wireless phone camera connected · live video is ready to record.';
-        phoneRoomStatus = 'Phone camera live';
-        await refreshDevices();
+        await waitForPreviewFrame(videoElement, remote, 15000, 10000);
       } catch (error) {
         if (disposed || phonePeer !== pc) return;
-        phoneCameraActive = false;
         connected = false;
-        phoneRoomStatus = 'Phone connection established, but video frames are not arriving.';
-        message = error instanceof Error ? error.message : 'The phone connected without a usable video preview.';
-        if (videoElement?.srcObject === remoteStream) videoElement.srcObject = null;
-      } finally {
-        previewStarting = false;
-      }
-    };
-    pc.ontrack = (event) => {
-      if (!remoteStream.getTracks().includes(event.track)) remoteStream.addTrack(event.track);
-      if (event.track.kind !== 'video' || phonePeer !== pc) {
-        if (event.track.kind === 'audio' && phonePeer === pc) {
-          phoneRoomStatus = 'Phone audio received · waiting for video…';
-        }
+        phoneCameraActive = false;
+        const detail = error instanceof Error ? error.message : 'No video frames arrived.';
+        phoneRoomStatus = `Phone linked, but live video did not start: ${detail}`;
+        message = phoneRoomStatus;
         return;
       }
-      event.track.addEventListener('unmute', () => { void showRemoteVideo(); }, { once: true });
-      void showRemoteVideo();
+      if (disposed || phonePeer !== pc) return;
+      connected = true;
+      const track = remote.getVideoTracks()[0];
+      track?.addEventListener('ended', () => { if (phonePeer !== pc) return; releaseCamera(); phoneRoomStatus = 'Phone video ended'; message = 'Phone camera stopped. Reconnect it from the phone.'; });
+      message = 'Wireless phone camera connected · live preview ready to record directly into your timeline.';
+      phoneRoomStatus = 'Phone camera live';
+      await refreshDevices();
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        phoneRoomStatus = phoneCameraActive ? 'Phone camera live' : 'Phone connection established · waiting for video…';
-      } else if (pc.connectionState === 'failed') phoneRoomStatus = 'Phone connection failed · this network may require a TURN relay. Try another Wi-Fi or mobile network.';
+      if (pc.connectionState === 'connected') phoneRoomStatus = connected ? 'Phone camera live' : 'Phone linked · waiting for video frames…';
+      else if (pc.connectionState === 'failed') phoneRoomStatus = 'Phone connection failed · this network may require a TURN relay. Try another Wi-Fi or mobile network.';
       else if (pc.connectionState === 'disconnected') phoneRoomStatus = 'Phone connection interrupted · waiting for the network to recover…';
     };
     try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); phoneRoomSocket?.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); phoneRoomStatus = 'Connecting to phone camera…'; }
@@ -513,50 +500,92 @@
     recorder.stop();
   }
 
-  function startRecording() {
-    if (!stream || !connected) return;
+  async function startRecording() {
+    if (!stream || !connected || recording || recordingFinalizing) return;
     if (typeof MediaRecorder === 'undefined') {
       message = 'Recording is not supported by this browser.';
       return;
     }
+    recordingFinalizing = true;
+    const activeStream = stream;
     const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=h264,opus', 'video/webm', 'video/mp4'];
     const mimeType = types.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
     try {
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const diskSupported = typeof FileSystemFileHandle !== 'undefined' && 'createWritable' in FileSystemFileHandle.prototype && !!navigator.storage?.getDirectory;
+      recordingSinkKey = diskSupported ? `recordings/${crypto.randomUUID()}-live-camera.webm` : null;
+      recordingSink = recordingSinkKey ? (await writeStream(recordingSinkKey)).getWriter() : null;
+      recordingWriteChain = Promise.resolve();
+      recordingStorageError = null;
+      recorder = new MediaRecorder(activeStream, mimeType ? { mimeType } : undefined);
+      const activeRecorder = recorder;
       chunks = [];
-      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      recorder.onerror = () => {
-        recording = false;
-        if (timer) clearInterval(timer);
-        timer = null;
-        message = 'The browser reported a camera recording error.';
+      activeRecorder.ondataavailable = (event) => {
+        if (!event.data.size) return;
+        if (recordingSink) {
+          recordingWriteChain = recordingWriteChain.then(() => recordingSink!.write(event.data)).catch((error) => {
+            recordingStorageError = error;
+            message = `Recording storage failed: ${error instanceof Error ? error.message : 'browser storage stopped accepting data'}. Stop the take and free browser storage.`;
+          });
+        } else chunks.push(event.data);
       };
-      recorder.onstop = () => {
+      activeRecorder.onerror = () => {
+        recording = false;
+        if (timer) clearInterval(timer);
+        timer = null;
+        recordingFinalizing = true;
+        message = 'The browser reported a camera recording error. The captured data is being finalized.';
+      };
+      activeRecorder.onstop = async () => {
         if (timer) clearInterval(timer);
         timer = null;
         recording = false;
+        recordingFinalizing = true;
         elapsed = Date.now() - startedAt;
-        const blob = new Blob(chunks, { type: recorder?.mimeType || mimeType || 'video/webm' });
-        chunks = [];
-        if (disposed) return;
-        if (!blob.size) {
-          message = 'No video data was captured. Check the camera and try again.';
-          return;
+        const sink = recordingSink;
+        const sinkKey = recordingSinkKey;
+        recordingSink = null;
+        recordingSinkKey = null;
+        try {
+          await recordingWriteChain;
+          if (recordingStorageError) throw new Error('The live recording could not be saved because browser storage ran out or stopped accepting data.');
+          let blob: Blob;
+          if (sink && sinkKey) {
+            await sink.close();
+            const stored = await readBlob(sinkKey);
+            if (!stored) throw new Error('The live recording could not be read from browser storage.');
+            blob = stored;
+          } else blob = new Blob(chunks, { type: activeRecorder.mimeType || mimeType || 'video/webm' });
+          chunks = [];
+          if (disposed) return;
+          if (!blob.size) throw new Error('No video data was captured. Check the live camera and try again.');
+          const file = recordingFile(blob, blob.type, new Date(), 'camera-recording');
+          message = `Importing ${file.name} into the project…`;
+          await addCapture(file);
+          if (!disposed) message = `Recorded ${file.name} and added it to the editing timeline.`;
+        } catch (error) {
+          if (!disposed) message = error instanceof Error ? error.message : 'Could not save the live camera recording.';
+        } finally {
+          if (sinkKey) await removeStoredFile(sinkKey);
+          recordingFinalizing = false;
         }
-        const file = recordingFile(blob, blob.type, new Date(), 'camera-recording');
-        message = `Importing ${file.name} into the project…`;
-        void addCapture(file)
-          .then(() => { if (!disposed) message = `Recorded ${file.name} and added it to the editing timeline.`; })
-          .catch((error: unknown) => { if (!disposed) message = error instanceof Error ? error.message : 'Could not add the camera recording to the project.'; });
       };
-      recorder.start(1000);
+      activeRecorder.start(1000);
       startedAt = Date.now();
       elapsed = 0;
       recording = true;
-      message = 'Recording live camera and microphone. Stop to add the synchronized clip to your timeline.';
+      recordingFinalizing = false;
+      message = diskSupported
+        ? 'Recording live camera and microphone to browser storage. Stop to add the synchronized clip to your timeline.'
+        : 'Recording live camera and microphone in memory. This browser may limit long takes. Stop to add the clip to your timeline.';
       timer = setInterval(() => { elapsed = Date.now() - startedAt; }, 200);
     } catch (error) {
-      message = error instanceof Error ? error.message : 'Could not start camera recording.';
+      const failedKey = recordingSinkKey;
+      if (recordingSink) await recordingSink.abort().catch(() => {});
+      recordingSink = null;
+      recordingSinkKey = null;
+      if (failedKey) await removeStoredFile(failedKey);
+      recordingFinalizing = false;
+      message = error instanceof Error ? error.message : 'Could not start the live camera recording.';
     }
   }
 
@@ -603,7 +632,7 @@
       {#if recording}
         <button class="stop" onclick={stopRecording}>■ Stop & add to timeline</button>
       {:else}
-        <button class="record" onclick={startRecording}>● Record to project</button>
+        <button class="record" onclick={startRecording} disabled={recordingFinalizing}>{recordingFinalizing ? 'Saving…' : '● Record live to project'}</button>
       {/if}
       <button class="disconnect" onclick={disconnect} disabled={recording}>Disconnect</button>
     {/if}
