@@ -7,7 +7,7 @@ writeTimeout: 15s
 
 # Authenticate each WebRTC action through the private guest-signal service.
 authMethod: http
-authHTTPAddress: http://127.0.0.1:18788/api/mediamtx/auth
+authHTTPAddress: http://127.0.0.1:18789/api/mediamtx/auth
 authHTTPExclude:
   - user: any
     pass:

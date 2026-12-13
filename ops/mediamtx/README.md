@@ -32,7 +32,7 @@ In Mini Studio, use **Use MediaMTX · OVH** to prefill the WHIP and WHEP endpoin
 - The private guest-signal service verifies each token with Supabase Auth and permits publish/read only when the token's user ID matches the path. No shared publisher or viewer credential is exposed to Studio users.
 - Supabase access tokens are short-lived; the Studio reads the current session when connecting. Sign in again if the session expires.
 - Custom WHIP/WHEP providers can still use their provider-issued bearer tokens in the optional token fields.
-- The MediaMTX authorization callback listens only on loopback at `127.0.0.1:18788`; the Control API remains loopback-only at `127.0.0.1:9997`.
+- The MediaMTX authorization callback runs as `minu-guest-stream-auth.service` and listens only on loopback at `127.0.0.1:18789`; its in-memory device registry avoids touching the camera-pairing database. The Control API remains loopback-only at `127.0.0.1:9997`.
 - MediaMTX recording is disabled to avoid duplicating Mini Studio's local recordings.
 - Nginx exposes the WHIP/WHEP `Location` response header so the browser can manage and delete its session.
 - MediaMTX WebRTC CORS allows all origins (`webrtcAllowOrigins: ["*"]`). This lets browsers from any origin make the handshake; authenticated account-scoped authorization still controls publish/read access. CORS does not grant stream permissions.
@@ -40,7 +40,8 @@ In Mini Studio, use **Use MediaMTX · OVH** to prefill the WHIP and WHEP endpoin
 ## Service operations
 
 ```bash
-sudo systemctl status mediamtx
+sudo systemctl status minu-guest-stream-auth mediamtx
+sudo journalctl -u minu-guest-stream-auth -f
 sudo journalctl -u mediamtx -f
 sudo systemctl restart mediamtx
 sudo /usr/local/bin/mediamtx --validate-conf=/etc/mediamtx/mediamtx.yml

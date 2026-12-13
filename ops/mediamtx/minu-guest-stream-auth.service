@@ -1,0 +1,36 @@
+[Unit]
+Description=Minu Studio MediaMTX account authorization callback
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/minu-guest-signal/releases/auth-20261212
+EnvironmentFile=/etc/minu-guest-signal.env
+EnvironmentFile=/etc/minu-guest-stream-auth.env
+Environment=NODE_ENV=production
+Environment=GUEST_SIGNAL_HOST=127.0.0.1
+Environment=GUEST_SIGNAL_PORT=18789
+Environment=GUEST_DEVICE_DB_PATH=:memory:
+ExecStart=/usr/local/bin/node /opt/minu-guest-signal/releases/auth-20261212/server/guest-signal.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
