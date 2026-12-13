@@ -49,6 +49,8 @@ jobs:
           grep -R -q 'Generate QR code' public/video-studio/_app/immutable
           grep -R -q 'Contacting the secure phone camera service' public/video-studio/_app/immutable
           grep -R -q 'Contacting the secure guest-room service' public/video-studio/_app/immutable
+          grep -R -q 'CAMERA HARDWARE CONTROLS' public/video-studio/_app/immutable
+          grep -R -q 'Only controls exposed by this camera and browser appear here' public/video-studio/_app/immutable
           grep -R -q 'Connect phone camera' public/video-studio/_app/immutable
           grep -q 'Private invitation loaded' public/video-studio/guest.html
           ! grep -q 'minuStudio:activeDeviceId' public/video-studio/guest.html
