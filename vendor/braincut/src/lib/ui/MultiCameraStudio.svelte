@@ -6,6 +6,7 @@
   import { getStudioAuth } from './studioAuth';
   import { recordingFile } from '#lib/media/recording.ts';
   import { buildCameraConstraints, cameraInputErrorMessage } from '#lib/media/camera-input.ts';
+  import CameraHardwareControls from './CameraHardwareControls.svelte';
   import { resolveWhipSessionUrl } from '#lib/media/whip-session.ts';
   import { resolveWhepSessionUrl } from '#lib/media/whep-session.ts';
   import { importFiles } from '#lib/media/import.ts';
@@ -1054,6 +1055,12 @@
         <label>Warmth <output>{Math.round(cameraLook(lookSourceId).warmth * 100)}%</output><input type="range" min="0" max="0.6" step="0.01" value={cameraLook(lookSourceId).warmth} oninput={(event) => updateCameraLook(lookSourceId, { warmth: Number(event.currentTarget.value) })}/></label>
         <label>Black &amp; white <output>{Math.round(cameraLook(lookSourceId).grayscale * 100)}%</output><input type="range" min="0" max="1" step="0.01" value={cameraLook(lookSourceId).grayscale} oninput={(event) => updateCameraLook(lookSourceId, { grayscale: Number(event.currentTarget.value) })}/></label>
       </div>
+      {@const selectedSource = allSources().find((source) => source.id === lookSourceId)}
+      {#if selectedSource?.id.startsWith('cam-')}
+        <CameraHardwareControls track={selectedSource.stream.getVideoTracks()[0] ?? null} />
+      {:else if selectedSource?.id.startsWith('guest-')}
+        <p class="preflight-empty">Adjust the phone’s hardware settings on the phone. Direct camera tether controls appear for cameras connected to this computer.</p>
+      {/if}
     {:else}<p class="preflight-empty">Connect a camera to unlock its live image controls. Each camera keeps its own look.</p>{/if}
     <small>Adjustments preview live and are baked into the program recording and each camera’s separate recording. Audio stays on its original camera track.</small>
   </details>
