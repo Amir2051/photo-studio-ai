@@ -384,6 +384,24 @@
       pc.addEventListener('icegatheringstatechange', check);
     });
   }
+  async function waitForFirstVideoFrame(video: HTMLVideoElement, timeoutMs = 15000): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => { clearTimeout(timeout); video.removeEventListener('loadeddata', check); video.removeEventListener('resize', check); video.removeEventListener('error', fail); };
+      const check = () => { if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) { cleanup(); resolve(); } };
+      const fail = () => { cleanup(); reject(new Error('The browser could not decode the incoming camera video.')); };
+      const timeout = setTimeout(() => { cleanup(); reject(new Error('The phone connected but did not deliver a video frame. Keep its camera page open and check camera permission.')); }, timeoutMs);
+      video.addEventListener('loadeddata', check);
+      video.addEventListener('resize', check);
+      video.addEventListener('error', fail);
+      check();
+    });
+    if ('requestVideoFrameCallback' in video) {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('The phone video has no advancing frames. Keep its camera page open and check camera permission.')), timeoutMs);
+        video.requestVideoFrameCallback(() => { clearTimeout(timeout); resolve(); });
+      });
+    }
+  }
   const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
   function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/ws`; }
   function scheduleProductionRoomReconnect(slot: number) {
@@ -491,21 +509,30 @@
     patchRoom(slot, { guests: [...room.guests, guest] });
     pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' });
     pc.onicecandidate = (event) => { const socket = roomFor(slot).socket; if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'candidate', guestId, candidate: event.candidate?.toJSON() ?? null })); };
-    pc.ontrack = (event) => {
+    pc.ontrack = async (event) => {
+      if (event.track.kind !== 'video') return;
       const stream = event.streams[0] ?? new MediaStream([event.track]); const sourceId = `guest-${slot}-${guestId}`;
       if (!stream.getVideoTracks().length || slots.some((source) => source.id === sourceId) || roomFor(slot).sourcePending.has(guestId)) return;
       roomFor(slot).sourcePending.add(guestId);
       const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true;
-      void video.play().then(() => {
+      try {
+        await video.play();
+        await waitForFirstVideoFrame(video);
         if (disposed || roomFor(slot).peers.get(guestId) !== pc) return;
         const name = roomFor(slot).guests.find((g) => g.id === guestId)?.name ?? `Room ${slot} · Participant`;
         const source: Source = { id: sourceId, name, deviceId: '', stream, video, audioEnabled: true };
         slots = [...slots, source]; if (!selected) selected = source.id; if (!lookSourceId) lookSourceId = source.id;
         connected = true; roomFor(slot).sourcePending.delete(guestId); patchRoom(slot, { sourcePending: roomFor(slot).sourcePending });
         startPreview(); updateGuest(slot, guestId, { status: 'Live' }); if (recording) status = `${source.name} connected during recording; it will be available in the next take.`;
-      }).catch(() => { roomFor(slot).sourcePending.delete(guestId); patchRoom(slot, { sourcePending: roomFor(slot).sourcePending }); updateGuest(slot, guestId, { status: 'Video playback blocked' }); });
+      } catch (error) {
+        roomFor(slot).sourcePending.delete(guestId); patchRoom(slot, { sourcePending: roomFor(slot).sourcePending });
+        updateGuest(slot, guestId, { status: error instanceof Error ? `No live video: ${error.message}` : 'No live video frames' });
+      }
     };
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'connected') updateGuest(slot, guestId, { status: 'Connected' }); else if (['failed','disconnected','closed'].includes(pc.connectionState)) updateGuest(slot, guestId, { status: pc.connectionState }); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected' && !slots.some((source) => source.id === `guest-${slot}-${guestId}`)) updateGuest(slot, guestId, { status: 'Connected · waiting for video frames' });
+      else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') updateGuest(slot, guestId, { status: pc.connectionState });
+    };
     try { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); const socket = roomFor(slot).socket; if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'offer', guestId, sdp: pc.localDescription?.sdp })); }
     catch (e) { updateGuest(slot, guestId, { status: e instanceof Error ? e.message : 'Offer failed' }); }
   }
