@@ -3,7 +3,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, chmod, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const VERSION = '0.1.0';
 const HOST = '127.0.0.1';
@@ -266,23 +265,4 @@ export function createCameraCompanion({ adapterRegistry = [makeSimulatorAdapter(
     },
     get address() { return { host, port: activePort }; },
   };
-}
-
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
-const modulePath = fileURLToPath(import.meta.url);
-const isWindows = process.platform === 'win32';
-const isDirectRun = invokedPath && (isWindows
-  ? modulePath.toLowerCase() === invokedPath.toLowerCase()
-  : modulePath === invokedPath);
-
-if (isDirectRun) {
-  const companion = createCameraCompanion();
-  await companion.listen();
-  console.log('Minu Camera Companion ' + VERSION + ' listening only on ' + HOST + ':' + PORT);
-  console.log('One-time Studio pairing code: ' + companion.pairingCode.match(/.{1,4}/g).join('-'));
-  console.log('Pair at https://studio.safenestt.com. This code expires in five minutes.');
-  if (process.argv.includes('--simulator')) console.log('Simulator enabled: one synthetic PTZ camera will appear after pairing.');
-  const stop = () => companion.close().finally(() => process.exit(0));
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
 }

@@ -21,8 +21,8 @@
     "format:check": "prettier --check src/App.tsx src/main.tsx src/pages/Home.tsx src/components src/lib/aiService.ts src/lib/imageProcessor.ts src/lib/manualEditing.ts src/lib/storage.ts tests server index.html public README.md .github/workflows/deploy.yml tsconfig.json tsconfig.node.json vite.config.ts package.json",
     "gateway": "node --env-file-if-exists=.env server/ai-gateway.mjs",
     "guest-signal": "node --env-file-if-exists=.env server/guest-signal.mjs",
-    "camera-companion": "node camera-companion/server.mjs",
-    "camera-companion:simulator": "node camera-companion/server.mjs --simulator"
+    "camera-companion": "node camera-companion/start.mjs",
+    "camera-companion:simulator": "node camera-companion/start.mjs --simulator"
   },
   "dependencies": {
     "@ffmpeg/core": "0.12.10",

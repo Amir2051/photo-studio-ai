@@ -40,7 +40,9 @@ jobs:
       - name: Type-check and build
         run: npm run build
       - name: Check local camera companion syntax
-        run: node --check camera-companion/server.mjs
+        run: |
+          node --check camera-companion/server.mjs
+          node --check camera-companion/start.mjs
       - name: Verify published editor bundle
         run: |
           test -s public/video-studio/index.html
