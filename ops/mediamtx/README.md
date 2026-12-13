@@ -38,7 +38,7 @@ In Mini Studio, use **Use MediaMTX · OVH** to prefill the WHIP and WHEP endpoin
 - The Control API is not publicly exposed.
 - MediaMTX recording is disabled to avoid duplicating Mini Studio's local recordings.
 - Nginx exposes the WHIP/WHEP `Location` response header so the browser can manage and delete its session.
-- MediaMTX CORS is restricted to `https://studio.safenestt.com`.
+- MediaMTX WebRTC CORS allows all origins (`webrtcAllowOrigins: ["*"]`) so browser clients from any origin can reach the handshake. MediaMTX authentication still controls publish/read access; CORS does not grant stream permissions.
 
 ## Service operations
 

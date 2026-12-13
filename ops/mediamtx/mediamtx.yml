@@ -40,7 +40,8 @@ moq: false
 webrtc: true
 webrtcAddress: 127.0.0.1:8889
 webrtcEncryption: false
-webrtcAllowOrigins: ["https://studio.safenestt.com"]
+# Authentication is enforced by MediaMTX; allow browser clients from any origin.
+webrtcAllowOrigins: ["*"]
 webrtcLocalUDPAddress: :8189
 webrtcLocalTCPAddress: :8189
 webrtcIPsFromInterfaces: false
