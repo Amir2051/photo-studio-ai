@@ -1,0 +1,16 @@
+# Runtime data, credentials and fixtures must never be committed with the bridge package.
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.wal
+server.key
+*.key
+*.env
+.env*
+runtime/
+studio-qa/evidence/
+**/*.mp4
+**/*.mov
+**/*.m4a
+**/*.wav
