@@ -27,7 +27,7 @@
     assets: authorizedAssets,
     timeline: { duration_s: 12, tracks: [
       { track_id: 'v1', kind: 'video', clips: [
-        { clip_id: 'c1', type: 'media', asset_id: 'clip-a', start_s: 0, end_s: 6, trim_in_s: 2, trim_out_s: 8, z_index: 0, transition_out: { kind: 'crossfade', duration_s: 1 } },
+        { clip_id: 'c1', type: 'media', asset_id: 'clip-a', start_s: 0, end_s: 6, trim_in_s: 0, trim_out_s: 6, z_index: 0, transition_out: { kind: 'crossfade', duration_s: 1 } },
         { clip_id: 'c2', type: 'media', asset_id: 'clip-b', start_s: 6, end_s: 12, trim_in_s: 0, trim_out_s: 6, z_index: 0, transition_in: { kind: 'crossfade', duration_s: 1 } },
       ] },
       { track_id: 'ov1', kind: 'overlay', clips: [
