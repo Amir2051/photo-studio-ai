@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import UnifiedStudio from '#lib/bridge/UnifiedStudio.svelte';
-  import { importProject } from '#lib/bridge/adapter.ts';
-  import { loadProject } from '#lib/project/store.ts';
+  import { get } from 'svelte/store';
+  import { importProject, exportProject } from '#lib/bridge/adapter.ts';
+  import { loadProject, editSequence, project as projectStore } from '#lib/project/store.ts';
   import type { SharedAsset, Owner } from '#lib/bridge/shared-project.ts';
   import type { MinuEditProjectV1 } from '#lib/bridge/shared-project.ts';
 
@@ -48,6 +49,17 @@
       // surfaced in the UI via an empty timeline; the Director path still works
       console.error('preview seed failed', e);
     }
+    // Dev-only test affordance (isolated preview route): script real clip trims through braincut's
+    // store so QA can edit clips programmatically, then inspect the adapter export.
+    (window as unknown as { __minuTest?: unknown }).__minuTest = {
+      clipCount: () => { const p = get(projectStore); return p ? p.sequences[0].tracks.reduce((n, t) => n + t.clips.length, 0) : 0; },
+      trimClip: (clipId: string, inS: number, durS: number) => {
+        let hit = false;
+        editSequence('test-trim', (seq) => { for (const t of seq.tracks) { const c = t.clips.find((x) => x.id === clipId); if (c) { c.in = inS; c.duration = durS; hit = true; } } });
+        return hit;
+      },
+      exportNow: () => { const p = get(projectStore); return p ? exportProject(p, { owner, resolveAsset }) : null; },
+    };
   });
 </script>
 
