@@ -251,9 +251,29 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
     previewMode: process.env.MINU_YT_PREVIEW,
     sessionsJson: process.env.SESSIONS_JSON,
   };
-  const server = createBridgeGateway({ config });
+  const verifier = createTokenVerifier(config);
+  const isProd = process.env.NODE_ENV === 'production' || process.env.MINU_YT_ENV === 'production';
+
+  // Fail closed: production MUST have a complete JWT verifier and MUST NOT allow test sessions.
+  if (isProd) {
+    if (!verifier) {
+      process.stderr.write('FATAL: production requires AUTH_JWKS_URL, AUTH_ISSUER and AUTH_AUDIENCE — JWT config is incomplete. Refusing to start.\n');
+      process.exit(1);
+    }
+    if (config.previewMode === '1' || config.sessionsJson) {
+      process.stderr.write('FATAL: MINU_YT_PREVIEW / SESSIONS_JSON (test sessions) must not be set in production. Refusing to start.\n');
+      process.exit(1);
+    }
+  }
+  // Fail closed everywhere: never serve with neither a verifier nor an explicit preview opt-in.
+  if (!verifier && config.previewMode !== '1') {
+    process.stderr.write('FATAL: no JWT verifier configured and preview mode not explicitly enabled. Refusing to start (fail closed).\n');
+    process.exit(1);
+  }
+
+  const server = createBridgeGateway({ config, verifyToken: verifier });
   server.listen(config.port, config.host, () => {
-    const mode = createTokenVerifier(config) ? 'production (JWT)' : (config.previewMode === '1' ? 'PREVIEW (cookie, no prod)' : 'unconfigured');
+    const mode = verifier ? 'production (JWT)' : 'PREVIEW (cookie, non-production only)';
     process.stdout.write(`minu-yt bridge gateway on ${config.host}:${config.port} — auth: ${mode}\n`);
   });
 }
