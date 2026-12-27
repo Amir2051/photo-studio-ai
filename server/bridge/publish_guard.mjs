@@ -31,7 +31,7 @@ export function assertOAuthFresh(token, now = Date.now(), skewMs = 30_000) {
  *  - schedule != null  → scheduled: must be a FUTURE time; privacyStatus forced 'private'; publishAt set (ISO)
  */
 export function buildYouTubeInsertRequest(input = {}, now = Date.now()) {
-  const { title, description = '', tags, categoryId = '22', privacyStatus = 'private', schedule = null, isRetry = false } = input;
+  const { title, description = '', tags, categoryId = '22', privacyStatus = 'private', schedule = null, isRetry = false, confirmPublic = false } = input;
   if (!title || typeof title !== 'string') throw new PublishGuardError('bad_title', 'A video title is required.');
 
   const status = { selfDeclaredMadeForKids: false };
@@ -39,6 +39,7 @@ export function buildYouTubeInsertRequest(input = {}, now = Date.now()) {
   if (schedule == null) {
     const effective = isRetry ? 'private' : privacyStatus; // retries must be private
     if (!ALLOWED_PRIVACY.has(effective)) throw new PublishGuardError('bad_privacy', `Invalid privacyStatus: ${String(privacyStatus)}`);
+    if (effective === 'public' && confirmPublic !== true) throw new PublishGuardError('public_unconfirmed', 'Public publish requires explicit confirmPublic=true.');
     status.privacyStatus = effective;          // ALWAYS explicit — never omitted
     // no publishAt for immediate/retry uploads
   } else {
@@ -46,6 +47,7 @@ export function buildYouTubeInsertRequest(input = {}, now = Date.now()) {
     if (!Number.isFinite(at)) throw new PublishGuardError('bad_schedule', 'publishAt is not a valid time.');
     if (at <= now) throw new PublishGuardError('schedule_in_past', 'publishAt must be in the future.');
     if (isRetry) throw new PublishGuardError('retry_schedule', 'A retry must not carry a schedule.');
+    if (confirmPublic !== true) throw new PublishGuardError('public_unconfirmed', 'A scheduled publish becomes public at publishAt; explicit confirmPublic=true is required.');
     status.privacyStatus = 'private';          // forced private until publishAt
     status.publishAt = new Date(at).toISOString();
   }

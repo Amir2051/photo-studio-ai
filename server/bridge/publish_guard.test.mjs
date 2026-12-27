@@ -13,7 +13,7 @@ test('immediate upload: explicit private, no publishAt, notify false', () => {
 });
 
 test('privacyStatus is never omitted (YT would default omitted → public)', () => {
-  for (const input of [{ title: 'a' }, { title: 'b', privacyStatus: 'unlisted' }, { title: 'c', schedule: NOW + 3600_000 }]) {
+  for (const input of [{ title: 'a' }, { title: 'b', privacyStatus: 'unlisted' }, { title: 'c', schedule: NOW + 3600_000, confirmPublic: true }]) {
     const r = buildYouTubeInsertRequest(input, NOW);
     assert.ok(r.requestBody.status.privacyStatus, 'privacyStatus must always be set');
   }
@@ -28,7 +28,7 @@ test('retry: forced private, no publishAt, notify false', () => {
 
 test('scheduled future: private + ISO publishAt, notify false', () => {
   const at = NOW + 3600_000;
-  const r = buildYouTubeInsertRequest({ title: 'Later', schedule: at }, NOW);
+  const r = buildYouTubeInsertRequest({ title: 'Later', schedule: at, confirmPublic: true }, NOW);
   assert.equal(r.requestBody.status.privacyStatus, 'private');
   assert.equal(r.requestBody.status.publishAt, new Date(at).toISOString());
   assert.equal(r.notifySubscribers, false);
@@ -69,4 +69,25 @@ test('OAuth: unknown expiry fails closed', () => {
 
 test('OAuth: fresh token passes', () => {
   assert.equal(assertOAuthFresh({ access_token: 't', expiry_date: NOW + 3600_000 }, NOW), true);
+});
+
+test('immediate public without confirmPublic is rejected', () => {
+  assert.throws(() => buildYouTubeInsertRequest({ title: 'Pub', privacyStatus: 'public' }, NOW),
+    (e) => e.code === 'public_unconfirmed');
+});
+
+test('immediate public WITH confirmPublic succeeds', () => {
+  const r = buildYouTubeInsertRequest({ title: 'Pub', privacyStatus: 'public', confirmPublic: true }, NOW);
+  assert.equal(r.requestBody.status.privacyStatus, 'public');
+  assert.equal(r.notifySubscribers, false);
+});
+
+test('scheduled publish without confirmPublic is rejected', () => {
+  assert.throws(() => buildYouTubeInsertRequest({ title: 'S', schedule: NOW + 3600_000 }, NOW),
+    (e) => e.code === 'public_unconfirmed');
+});
+
+test('private/unlisted immediate need no confirmPublic', () => {
+  assert.equal(buildYouTubeInsertRequest({ title: 'p' }, NOW).requestBody.status.privacyStatus, 'private');
+  assert.equal(buildYouTubeInsertRequest({ title: 'u', privacyStatus: 'unlisted' }, NOW).requestBody.status.privacyStatus, 'unlisted');
 });
