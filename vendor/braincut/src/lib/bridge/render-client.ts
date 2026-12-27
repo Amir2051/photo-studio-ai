@@ -5,7 +5,7 @@
 // headless plugin with the server-side bearer. Media is streamed with HTTP range requests
 // (the <video> element issues them; the server answers 206/416), which is what powers seek.
 
-import type { MinuEditProjectV1 } from './shared-project';
+import type { MinuEditProjectV1, Owner, SharedAsset } from './shared-project';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
 
@@ -14,7 +14,7 @@ export interface JobState {
   status: JobStatus;
   stage?: string;
   progress?: number;
-  result?: { media_name: string; duration_s?: number; width?: number; height?: number; owner?: string };
+  result?: { media_name: string; duration_s?: number; width?: number; height?: number; owner?: Owner };
   error?: string;
 }
 
@@ -23,7 +23,13 @@ export interface PublishReceipt {
   test_mode: boolean;      // true in preview
   mock_receipt?: Record<string, unknown>;
   message?: string;
+  private_upload?: boolean;
+  upload_status?: 'queued' | 'running' | 'succeeded' | 'unknown' | 'failed';
+  privacy_status?: 'private';
+  studio_url?: string | null;
 }
+
+export interface StudioSession { owner: Owner; authorized_assets: SharedAsset[]; truncated: boolean; private_upload_enabled: boolean; director_available: boolean; test_mode: boolean; }
 
 export interface BridgeClientOptions {
   baseUrl?: string;                       // default '/api/bridge'
@@ -63,6 +69,27 @@ export function createBridgeClient(opts: BridgeClientOptions = {}) {
   }
 
   return {
+    async getSession(): Promise<StudioSession> {
+      const res=await doFetch(`${baseUrl}/session`,{method:'GET',credentials:'include',headers:await authHeaders()});
+      if(!res.ok)throw new BridgeError(res.status,'Verified owner session unavailable.');
+      return await res.json() as StudioSession;
+    },
+    async proposeDirector(brief: string): Promise<import('./director').ShotSpec[]> {
+      const out=await post<{shots:import('./director').ShotSpec[]}>('/director',{brief});
+      if(!Array.isArray(out.shots))throw new BridgeError(422,'Invalid director proposal.');
+      return out.shots;
+    },
+    async downloadAsset(asset: SharedAsset): Promise<File> {
+      const res=await doFetch(`${baseUrl}/asset/${encodeURIComponent(asset.asset_id)}`,{method:'GET',credentials:'include',headers:await authHeaders()});
+      if(!res.ok)throw new BridgeError(res.status,'Authorized asset unavailable.');
+      const mime=(res.headers.get('content-type')||'').split(';')[0];
+      if(!/^(video|audio|image)\//.test(mime)||mime==='image/svg+xml')throw new BridgeError(415,'Unsupported authorized asset type.');
+      if(Number(res.headers.get('content-length')||0)>256*1024*1024)throw new BridgeError(413,'Asset exceeds browser import limit.');
+      const blob=await res.blob();
+      if(blob.size>256*1024*1024)throw new BridgeError(413,'Asset exceeds browser import limit.');
+      const ext=({'video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm','video/x-matroska':'mkv','audio/mp4':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/aac':'aac','image/png':'png','image/jpeg':'jpg'} as Record<string,string>)[mime] || (asset.kind==='video'?'mp4':asset.kind==='audio'?'wav':'png');
+      return new File([blob],`${asset.asset_id}.${ext}`,{type:mime});
+    },
     /** Submit a validated project for server-side render. Owner is set by the gateway, not here. */
     async submitRender(project: MinuEditProjectV1): Promise<JobState> {
       // Never send an owner the client guessed; the gateway overwrites it from the session.
@@ -92,10 +119,19 @@ export function createBridgeClient(opts: BridgeClientOptions = {}) {
       return `${baseUrl}/media/${encodeURIComponent(mediaName)}`;
     },
 
+    async authorizedMediaUrl(jobId: string, mediaName: string): Promise<string> {
+      if(!opts.getAuthToken)return this.mediaUrl(mediaName);
+      const r=await post<{media_url:string}>('/media-ticket',{job_id:jobId});
+      const prefix=`${baseUrl}/media/${encodeURIComponent(mediaName)}?ticket=`;
+      if(typeof r.media_url!=='string'||!r.media_url.startsWith(prefix))throw new BridgeError(403,'Invalid private media ticket.');
+      return r.media_url;
+    },
+
     /** Publishing is always mocked in preview/test mode — returns a mock receipt, never a real post. */
-    async publish(payload: { job_id?: string; media_name?: string; title?: string; visibility?: 'private' | 'unlisted' | 'public' } = {}): Promise<PublishReceipt> {
+    async publish(payload: { job_id?: string; media_name?: string; title?: string; visibility?: 'private' | 'unlisted' | 'public'; contains_synthetic_media?: boolean; made_for_kids?: boolean } = {}): Promise<PublishReceipt> {
       return post<PublishReceipt>('/publish', payload);
     },
+    async publishStatus(jobId: string): Promise<PublishReceipt> { return post<PublishReceipt>('/publish-status',{job_id:jobId}); },
   };
 }
 

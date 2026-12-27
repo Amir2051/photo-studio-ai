@@ -48,6 +48,11 @@ async function main() {
   const r1 = await call({ authorization: `Bearer ${good}` });
   ok('valid signed JWT verified by real jose → 200', r1.status === 200);
 
+  const invalidOwner = await sign({ sub: 'user!42', tenant_id: 'tenant-prod' });
+  ok('claim IDs with forbidden characters are rejected, not normalized → 401', (await call({ authorization: `Bearer ${invalidOwner}` })).status === 401);
+  const missingTenant = await sign({ sub: 'user-42' });
+  ok('missing tenant claim is rejected, not defaulted → 401', (await call({ authorization: `Bearer ${missingTenant}` })).status === 401);
+
   // expired JWT → 401 (fail closed)
   const expired = await sign({ sub: 'user-42', tenant_id: 'tenant-prod' }, { exp: Math.floor(Date.now() / 1000) - 10 });
   ok('expired JWT → 401', (await call({ authorization: `Bearer ${expired}` })).status === 401);

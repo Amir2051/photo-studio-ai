@@ -33,7 +33,7 @@ describe('emit shared project for server-side contract validation', () => {
             ] },
           { id: 'ov1', kind: 'video', name: 'Text', muted: false, solo: false, locked: false, hidden: false, volume: 0, height: 64, transitions: [],
             clips: [{ id: 't1', kind: 'title', name: 'Hi', mediaId: null, start: 1, duration: 4, in: 0, speed: 1, reverse: false, linkId: null, enabled: true, label: 'none', effects: [],
-              title: { text: 'Chapter One', fontFamily: 'Inter', fontSize: 64, fontWeight: 700, italic: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null, box: { x: 0.1, y: 0.8, width: 0.8 } } }] },
+              title: { text: 'Chapter One', fontFamily: 'DejaVu Sans', fontSize: 64, fontWeight: 700, italic: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null, box: { x: 0.1, y: 0.8, width: 0.8 } } }] },
           { id: 'a1', kind: 'audio', name: 'A1', muted: false, solo: false, locked: false, hidden: false, volume: -6, height: 64, transitions: [],
             clips: [{ id: 'm1', kind: 'audio', name: 'bed', mediaId: 'm-music', start: 0, duration: 12, in: 0, speed: 1, reverse: false, linkId: null, enabled: true, label: 'none', effects: [] }] },
         ] }],

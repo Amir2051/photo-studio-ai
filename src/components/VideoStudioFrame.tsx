@@ -49,7 +49,7 @@ export default function VideoStudioFrame({ onBack }: VideoStudioFrameProps): Rea
       <iframe
         ref={frameRef}
         className="video-studio-frame"
-        src="/video-studio/"
+        src={import.meta.env.VITE_MINU_UNIFIED_STUDIO === '1' ? '/video-studio/unified/' : '/video-studio/'}
         title="Minu Studio professional video editor"
         allow="clipboard-read; clipboard-write; fullscreen"
         allowFullScreen

@@ -37,7 +37,7 @@ function fixtureProject(): Project {
         { id: 'ov1', kind: 'video', name: 'Text', muted: false, solo: false, locked: false, hidden: false, volume: 0, height: 64, transitions: [],
           clips: [
             { id: 't1', kind: 'title', name: 'Hi', mediaId: null, start: 1, duration: 4, in: 0, speed: 1, reverse: false, linkId: null, enabled: true, label: 'none', effects: [],
-              title: { text: 'Chapter One', fontFamily: 'Inter', fontSize: 64, fontWeight: 700, italic: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null, box: { x: 0.1, y: 0.8, width: 0.8 } } },
+              title: { text: 'Chapter One', fontFamily: 'DejaVu Sans', fontSize: 64, fontWeight: 700, italic: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null, box: { x: 0.1, y: 0.8, width: 0.8 } } },
           ] },
         { id: 'a1', kind: 'audio', name: 'A1', muted: false, solo: false, locked: false, hidden: false, volume: -6, height: 64, transitions: [],
           clips: [
@@ -114,4 +114,26 @@ describe('bridge adapter — honest capability gating', () => {
     expect(res.ok).toBe(false);
     expect(res.issues.some((i) => i.code === 'unauthorized_asset')).toBe(true);
   });
+});
+
+
+it('keeps asymmetrical accented title style and coordinates through a round trip', () => {
+  const p=fixtureProject();
+  const title=p.sequences[0].tracks[1].clips[0].title!;
+  Object.assign(title,{text:'Café long title\nÉ',align:'right',fontWeight:700,lineHeight:1.35,box:{x:.125,y:.625,width:.6}});
+  const doc=exportProject(p,{owner:OWNER,resolveAsset}).doc!;
+  const clip=doc.timeline.tracks[1].clips[0];
+  expect(clip.text).toMatchObject({content:'Café long title\nÉ',align:'right',font_weight:700,line_height:1.35,x:.125,y:.625,box_width:.6});
+  const reopened=importProject(doc,a=>({id:a.asset_id,name:a.asset_id,kind:a.kind,duration:a.duration_s??0,width:a.width??0,height:a.height??0,mimeType:a.mime??''}));
+  expect(reopened.sequences[0].tracks[1].clips[0].title).toMatchObject({align:'right',lineHeight:1.35,fontWeight:700,box:{x:.125,y:.625,width:.6}});
+});
+it('declines unsupported title effects and applies legacy defaults explicitly', () => {
+  const p=fixtureProject();p.sequences[0].tracks[1].clips[0].title!.italic=true;
+  expect(exportProject(p,{owner:OWNER,resolveAsset}).issues.some(i=>i.code==='unsupported_title_style')).toBe(true);
+  const doc=exportProject(fixtureProject(),{owner:OWNER,resolveAsset}).doc!;
+  const t=doc.timeline.tracks[1].clips[0].text!;
+  delete t.font_family;delete t.font_weight;delete t.line_height;delete t.box_width;
+  const imported=importProject(doc,()=>null).sequences[0].tracks[1].clips[0].title!;
+  expect(imported.fontFamily).toBe('DejaVu Sans');
+  expect(imported.box.width).toBe(.8);
 });

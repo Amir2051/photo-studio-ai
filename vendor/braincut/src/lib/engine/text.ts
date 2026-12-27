@@ -4,6 +4,7 @@ import type { TitleData } from '#lib/project/types.ts';
 // the fonts the title editor offers. the first three are loaded by the page,
 // the rest are what every system ships
 export const fontFamilies = [
+  'DejaVu Sans',
   'Inter',
   'JetBrains Mono',
   'Instrument Serif',

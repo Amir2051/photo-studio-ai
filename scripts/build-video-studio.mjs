@@ -80,6 +80,10 @@ mkdirSync(path.dirname(publishedEditor), { recursive: true });
 // Remove stale hashed chunks before copying the current build.
 rmSync(publishedEditor, { recursive: true, force: true });
 cpSync(editorBuild, publishedEditor, { recursive: true });
+// The nested editor is a static SPA with absolute /video-studio/ assets. Give the
+// authenticated unified route its own entry so static hosting need not rewrite to root.
+mkdirSync(path.join(publishedEditor, 'unified'), { recursive: true });
+cpSync(path.join(editorBuild, 'index.html'), path.join(publishedEditor, 'unified', 'index.html'));
 
 // 5) Re-assert on the published copy (defence in depth).
 const publishedLeaks = scanForbidden(publishedEditor);

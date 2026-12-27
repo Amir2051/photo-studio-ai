@@ -134,6 +134,10 @@ export function exportProject(project: Project, opts: ExportOptions): ExportResu
 
       if (clip.kind === 'title') {
         const td = clip.title;
+        if (td && (td.fontFamily !== 'DejaVu Sans' || td.italic || td.letterSpacing !== 0 || td.stroke || td.shadow || td.background)) {
+          issues.push({ clipId: clip.id, code: 'unsupported_title_style', message: 'Server titles support DejaVu Sans regular/bold, line height, color, box and alignment. Italic, other fonts, stroke, shadow, background and letter spacing require local editor export.' });
+          continue;
+        }
         sharedClips.push({
           ...base, type: 'text', z_index: trackZ,
           text: {
@@ -141,6 +145,10 @@ export function exportProject(project: Project, opts: ExportOptions): ExportResu
             font_size: td?.fontSize ? Math.round(td.fontSize) : undefined,
             color: td?.color && /^#[0-9A-Fa-f]{6}$/.test(td.color) ? td.color : undefined,
             align: td?.align,
+            font_family: td ? 'DejaVu Sans' : undefined,
+            font_weight: td?.fontWeight,
+            line_height: td?.lineHeight,
+            box_width: td?.box ? r3(td.box.width) : undefined,
             x: td?.box ? r3(td.box.x) : undefined,
             y: td?.box ? r3(td.box.y) : undefined,
           },
@@ -195,7 +203,7 @@ export function exportProject(project: Project, opts: ExportOptions): ExportResu
 
   const duration = tracks.reduce((m, t) => t.clips.reduce((mm, c) => Math.max(mm, c.end_s), m), 0);
   const hardCodes = new Set(['unsupported_speed', 'unsupported_reverse', 'unsupported_transition', 'unsupported_clip_kind', 'unauthorized_asset', 'missing_media', 'empty_timeline', 'no_sequence']);
-  const hasHard = issues.some((i) => hardCodes.has(i.code));
+  const hasHard = issues.some((i) => hardCodes.has(i.code) || i.code === 'unsupported_title_style');
   if (hasHard || !tracks.length) return { ok: false, issues };
 
   const doc: MinuEditProjectV1 = {
@@ -286,9 +294,9 @@ function sharedClipToClip(c: SharedClip, mediaByAsset: Map<string, Id>): Clip {
       linkId: null, enabled: true, label: 'none', effects: [],
       title: {
         text: c.text?.content ?? '', fontFamily: 'DejaVu Sans', fontSize: c.text?.font_size ?? 48,
-        fontWeight: 600, italic: false, color: c.text?.color ?? '#ffffff', align: c.text?.align ?? 'center',
-        lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null,
-        box: { x: c.text?.x ?? 0.1, y: c.text?.y ?? 0.1, width: 0.8 },
+        fontWeight: c.text?.font_weight ?? 600, italic: false, color: c.text?.color ?? '#ffffff', align: c.text?.align ?? 'center',
+        lineHeight: c.text?.line_height ?? 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null,
+        box: { x: c.text?.x ?? 0.1, y: c.text?.y ?? 0.1, width: c.text?.box_width ?? 0.8 },
       },
     };
   }

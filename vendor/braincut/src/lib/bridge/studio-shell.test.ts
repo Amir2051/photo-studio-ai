@@ -22,6 +22,7 @@ function fakeClient(): BridgeClient & { calls: string[] } {
     async getJob(id: string): Promise<JobState> { return { job_id: id, status: 'succeeded', result: { media_name: 'out.mp4', duration_s: 10 } }; },
     async pollRender(id: string): Promise<JobState> { calls.push('poll'); return { job_id: id, status: 'succeeded', result: { media_name: 'out.mp4', duration_s: 10 } }; },
     mediaUrl(name: string): string { return `/api/bridge/media/${name}`; },
+    async authorizedMediaUrl(_id:string,name:string):Promise<string>{return `/api/bridge/media/${name}`;},
     async publish(args: { visibility?: 'private' | 'unlisted' | 'public' }): Promise<PublishReceipt> { calls.push('publish'); return { published: false, test_mode: true, mock_receipt: { id: 'mock-1', visibility: args.visibility } }; },
   } as unknown as BridgeClient & { calls: string[] };
 }

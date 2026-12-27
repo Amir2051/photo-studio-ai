@@ -96,7 +96,7 @@ export function buildProjectFromShots(providerId: string, brief: string, shots: 
 /** RZ local director: deterministic, no network, no cost. Lays authorized assets end to end. */
 export class RZLocalDirector implements DirectorProvider {
   id = 'rz-local';
-  label = 'RZ Director (local)';
+  label = 'Offline shot template (no AI model)';
   kind = 'local' as const;
   available(): boolean { return true; }
   async propose(brief: string, ctx: DirectorContext): Promise<DirectorProposal> {
@@ -149,9 +149,13 @@ export class DirectorRegistry {
 }
 
 /** Default registry: RZ local enabled; OpenAI/Claude present but disabled (no paid calls). */
-export function createDefaultDirectorRegistry(): DirectorRegistry {
-  return new DirectorRegistry()
-    .register(new RZLocalDirector())
+export function createDefaultDirectorRegistry(opts: { serverPropose?: (brief:string,ctx:DirectorContext)=>Promise<ShotSpec[]> } = {}): DirectorRegistry {
+  const registry=new DirectorRegistry();
+  if(opts.serverPropose){
+    registry.register(new RemoteDirector('rz-local','RZ Director (local model)',true,opts.serverPropose));
+    const template=new RZLocalDirector();template.id='offline-template';registry.register(template);
+  }else registry.register(new RZLocalDirector());
+  return registry
     .register(new RemoteDirector('openai', 'OpenAI Director (disabled)'))
     .register(new RemoteDirector('claude', 'Claude Director (disabled)'));
 }

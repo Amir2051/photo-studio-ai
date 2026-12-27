@@ -122,6 +122,11 @@ def validate_project(doc) -> tuple[bool, list[str]]:
             elif c["type"] == "text":
                 if tkind == "audio":
                     errors.append(f"{where}: text clip on an audio track")
+                tx=c["text"]
+                if tx.get("x",0.1)+tx.get("box_width",0.8)>1.000001:
+                    errors.append(f"{where}: normalized title box exceeds canvas width")
+                if any(ord(ch)<32 and ch not in "\t\n\r" for ch in tx["content"]):
+                    errors.append(f"{where}: title contains unsupported control characters")
             # transitions: honest capability gate (schema enum already restricts; double-check)
             for side in ("transition_in", "transition_out"):
                 tr = c.get(side)

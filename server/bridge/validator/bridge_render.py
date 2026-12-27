@@ -15,14 +15,16 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
+import tempfile
+import uuid
 import subprocess
 from pathlib import Path
 
 import sys as _sys
 _HERE = Path(__file__).resolve().parent
 _sys.path.insert(0, str(_HERE))
-from validate_project import validate_project  # noqa: E402
+from validate_project import validate_project
+from title_layers import rasterize_title  # noqa: E402
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO_EXTS = {".m4a", ".aac", ".mp3", ".wav", ".ogg"}
@@ -50,19 +52,21 @@ def _font() -> str | None:
 
 def resolve_asset(principal: dict, asset_id: str, manifest: dict, media_root: str) -> Path:
     """Owner-scoped, traversal-safe resolution of an opaque asset_id to a real file."""
+    import re
     t, o = principal["tenant_id"], principal["owner_id"]
+    if not all(type(v) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",v) for v in (t,o,asset_id)):
+        raise AuthzError("Invalid owner or asset ID")
     owner_map = manifest.get(t, {}).get(o, {})
-    if asset_id not in owner_map:                       # explicit per-owner authorization
-        raise AuthzError(f"asset {asset_id!r} is not authorized for owner {t}/{o}")
+    if asset_id not in owner_map:
+        raise AuthzError("Asset is not authorized")
     filename = owner_map[asset_id]
-    if filename != Path(filename).name or filename in ("", ".", ".."):
-        raise AuthzError(f"asset {asset_id!r} maps to an unsafe name")
-    owner_dir = Path(media_root).resolve() / t / o
-    path = (owner_dir / filename).resolve()
-    try:
-        path.relative_to(owner_dir.resolve())           # path-traversal protection
-    except ValueError:
-        raise AuthzError(f"asset {asset_id!r} resolves outside the owner media dir")
+    if type(filename) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",filename) or ".." in filename:
+        raise AuthzError("Unsafe asset name")
+    base=Path(media_root).resolve()
+    owner_dir=base/t/o
+    path=owner_dir/filename
+    if owner_dir.resolve()!=owner_dir or path.resolve()!=path:
+        raise AuthzError("Asset symlink rejected")
     if not path.is_file():
         raise AuthzError(f"asset {asset_id!r} file is missing")
     # Defense in depth: the plugin's own MEDIA_ROOTS gate (403 if outside approved folders).
@@ -79,7 +83,7 @@ def _esc_drawtext(s: str) -> str:
     return s.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
 
 
-def build_command(doc: dict, resolved: dict, out_path: Path) -> list[str]:
+def build_command(doc: dict, resolved: dict, out_path: Path, title_files: dict | None = None) -> list[str]:
     """Build a native-ffmpeg filter_complex command for the timeline. Supported, honest subset:
     media video/overlay clips composited by z-index at their start times with trim, opacity and
     fade/crossfade (alpha fades); text overlays via drawtext; audio clips mixed with gain."""
@@ -127,27 +131,31 @@ def build_command(doc: dict, resolved: dict, out_path: Path) -> list[str]:
         chain += f"[{label}]"
         vparts.append(chain)
         outl = f"c{idx}"
-        vparts.append(f"[{last_v}][{label}]overlay=0:0:enable='between(t,{start},{end})':eof_action=pass[{outl}]")
+        vparts.append(f"[{last_v}][{label}]overlay=0:0:enable='gte(t,{start})*lt(t,{end})':eof_action=pass[{outl}]")
         last_v = outl
         idx += 1
 
-    # text overlays on top of composited video
-    font = _font()
-    vlabel = f"[{last_v}]"
-    if tclips:
-        dt = []
-        for c in tclips:
-            t = c["text"]
-            fs = t.get("font_size", 48)
-            col = t.get("color", "#FFFFFF").lstrip("#")
-            x = t.get("x", 0); y = t.get("y", 0)
-            expr = (f"drawtext=text='{_esc_drawtext(t['content'])}':fontsize={fs}:fontcolor=0x{col}:"
-                    f"x={x}:y={y}:enable='between(t,{c['start_s']},{c['end_s']})'")
-            if font:
-                expr += f":fontfile={font}"
-            dt.append(expr)
-        vparts.append(f"[{last_v}]{','.join(dt)}[vout]")
-        vlabel = "[vout]"
+    # Title PNG layers use the same normalized position and packaged fonts as the editor.
+    # Only pre-rasterized text enters FFmpeg; no user text is embedded in filter syntax.
+    for c in sorted(tclips,key=lambda t:(t.get("z_index",0),t["start_s"])):
+        if not title_files or c["clip_id"] not in title_files:raise ValueError("Missing title layer")
+        inputs += ["-loop","1","-framerate",str(FPS),"-i",str(title_files[c["clip_id"]])]
+        label=f"t{idx}"
+        chain=f"[{idx}:v]format=rgba"
+        op=c.get("opacity",1)
+        if op!=1:chain+=f",colorchannelmixer=aa={op}"
+        for edge in ("transition_in","transition_out"):
+            tr=c.get(edge)
+            if tr and tr["kind"] in ("fade","crossfade"):
+                st=c["start_s"] if edge=="transition_in" else round(c["end_s"]-tr["duration_s"],3)
+                typ="in" if edge=="transition_in" else "out"
+                chain+=f",fade=t={typ}:st={st}:d={tr['duration_s']}:alpha=1"
+        vparts.append(chain+f"[{label}]")
+        outl=f"tc{idx}"
+        vparts.append(f"[{last_v}][{label}]overlay=0:0:enable='gte(t,{c['start_s']})*lt(t,{c['end_s']})':eof_action=pass[{outl}]")
+        last_v=outl
+        idx+=1
+    vlabel=f"[{last_v}]"
 
     # audio
     amixed = "[aout]"
@@ -211,16 +219,34 @@ def render_work(doc: dict, principal: dict, manifest: dict, media_root: str, out
 
     progress("rendering")
     # Output is written under the owner's own subtree so media is never addressable across owners.
-    media_name = f"{doc['project_id']}.mp4"
-    owner_dir = Path(out_dir) / principal["tenant_id"] / principal["owner_id"]
-    owner_dir.mkdir(parents=True, exist_ok=True)
-    out_path = owner_dir / media_name
-    cmd = build_command(doc, resolved, out_path)
-    (owner_dir / f"{doc['project_id']}.cmd.txt").write_text(" ".join(shlex.quote(x) for x in cmd))
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-    if res.returncode != 0:
-        from youtube_plugin.errors import PluginError
-        raise PluginError("ffmpeg render failed: " + res.stderr[-500:], 500)
+    # Unique result per render avoids overwriting a previous successful job.
+    media_name=f"{doc['project_id']}-{uuid.uuid4().hex[:12]}.mp4"
+    base=Path(out_dir).resolve()
+    owner_dir=base/principal["tenant_id"]/principal["owner_id"]
+    if owner_dir.resolve()!=owner_dir:raise AuthzError("Invalid owner output directory")
+    owner_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
+    out_path=owner_dir/media_name
+    partial=owner_dir/(media_name+".partial.mp4")
+    try:
+        with tempfile.TemporaryDirectory(prefix="title-layers-",dir=owner_dir) as tmp:
+            layers={}
+            for track in doc["timeline"]["tracks"]:
+                for clip in track["clips"]:
+                    if clip["type"]=="text":
+                        target=Path(tmp)/(clip["clip_id"]+".png")
+                        rasterize_title(clip["text"],doc["canvas"],doc["export"],target)
+                        layers[clip["clip_id"]]=target
+            cmd=build_command(doc,resolved,partial,layers)
+            res=subprocess.run(cmd,capture_output=True,text=True,timeout=3600)
+            if res.returncode!=0:
+                from youtube_plugin.errors import PluginError
+                raise PluginError("Native FFmpeg render failed",500)
+            if not partial.is_file() or not partial.stat().st_size:raise RuntimeError("Missing render output")
+            info=ffprobe(partial)
+            if not info.get("streams"):raise RuntimeError("Render output probe failed")
+            partial.replace(out_path)
+    finally:
+        if partial.exists():partial.unlink()
 
     progress("probing")
     info = ffprobe(out_path)
@@ -228,7 +254,6 @@ def render_work(doc: dict, principal: dict, manifest: dict, media_root: str, out
     vstream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
     astream = next((s for s in info.get("streams", []) if s.get("codec_type") == "audio"), {})
     return {
-        "preview_path": str(out_path),
         "media_name": media_name,
         "owner": principal,
         "duration_s": round(float(fmt.get("duration", 0)), 3),

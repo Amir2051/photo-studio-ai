@@ -27,6 +27,7 @@ export interface Transform { x?: number; y?: number; scale?: number; rotation_de
 export interface Transition { kind: TransitionKind; duration_s: number; }
 export interface TextSpec {
   content: string; font_size?: number; color?: string; x?: number; y?: number; align?: TextAlign;
+  font_family?: "DejaVu Sans"; font_weight?: 400 | 500 | 600 | 700; line_height?: number; box_width?: number;
 }
 export interface SharedClip {
   clip_id: string; type: ClipType; asset_id?: string; start_s: number; end_s: number;
@@ -181,10 +182,19 @@ export function validateSharedProject(doc: unknown): ValidationResult {
         if (!isObj(c.text) || !isStr((c.text as Record<string, unknown>).content)) errors.push(`${at}.text.content required for text clip`);
         else {
           const tx = c.text as Record<string, unknown>;
-          for (const k of Object.keys(tx)) if (!['content', 'font_size', 'color', 'x', 'y', 'align'].includes(k)) errors.push(`${at}.text unknown field: ${k}`);
+          for (const k of Object.keys(tx)) if (!['content', 'font_size', 'color', 'x', 'y', 'align', 'font_family', 'font_weight', 'line_height', 'box_width'].includes(k)) errors.push(`${at}.text unknown field: ${k}`);
           if (isStr(tx.content) && (tx.content as string).length > 2000) errors.push(`${at}.text.content too long`);
           if (tx.color !== undefined && (!isStr(tx.color) || !HEX_RE.test(tx.color as string))) errors.push(`${at}.text.color must be #rrggbb`);
           if (tx.align !== undefined && !['left', 'center', 'right'].includes(tx.align as string)) errors.push(`${at}.text.align invalid`);
+          if (tx.font_size !== undefined && (!isInt(tx.font_size) || tx.font_size < 8 || tx.font_size > 400)) errors.push(`${at}.text.font_size invalid`);
+          if (tx.font_family !== undefined && tx.font_family !== 'DejaVu Sans') errors.push(`${at}.text.font_family unsupported`);
+          if (tx.font_weight !== undefined && ![400,500,600,700].includes(tx.font_weight as number)) errors.push(`${at}.text.font_weight invalid`);
+          if (tx.line_height !== undefined) num(errors, `${at}.text.line_height`, tx.line_height, 0.8, 2);
+          if (tx.x !== undefined) num(errors, `${at}.text.x`, tx.x, 0, 1);
+          if (tx.y !== undefined) num(errors, `${at}.text.y`, tx.y, 0, 1);
+          if (tx.box_width !== undefined) num(errors, `${at}.text.box_width`, tx.box_width, 0, 1, true);
+          if (Number(tx.x ?? 0.1) + Number(tx.box_width ?? 0.8) > 1.000001) errors.push(`${at}.text normalized title box exceeds canvas width`);
+
         }
         if (c.asset_id !== undefined) errors.push(`${at}: text clip must not carry asset_id`);
       }

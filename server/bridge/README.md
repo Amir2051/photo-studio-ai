@@ -1,37 +1,57 @@
-# Minu ↔ YouTube AI Studio bridge — versioned package
+# Minu unified studio — RC2 runtime configuration candidate
 
-The server-side bridge that enforces owner isolation, durable job ownership, owner-scoped
-ranged media, and render validation. These files were QA-verified at Minu V5 rc1 (23/23
-browser QA) but had lived only on the Radeon, unversioned. This package brings the exact
-verified files under version control.
+Minu remains the single user-facing editor. The YouTube plugin is a server-side
+render/publish provider. The existing local editor stays the default unless built
+with `VITE_MINU_UNIFIED_STUDIO=1`. The unified entry is
+`/video-studio/unified/`; forward `/api/bridge/*` on that same HTTPS origin to the
+loopback Node gateway. Do not expose Python or Node ports directly to LAN/Internet.
 
-## Layout (after `sync-from-radeon.sh` runs)
-- `gateway/bridge_endpoint.py` — bridge HTTP endpoint (127.0.0.1:8792), bearer auth, owner-scoped
-- `gateway/job_store.py` — durable SQLite job-ownership store (survives restart)
-- `gateway/media_util.py` — owner-scoped ranged media (206 / 416)
-- `validator/bridge_render.py` — native ffmpeg compositor
-- `validator/validate_project.py` — authoritative server-side project validator (render validation)
-- `tests/store_test.py` — SQLite ownership unit tests (19/19 verified)
-- `tests/studio_qa.mjs` — browser QA driver (test tooling; drives system Chrome via puppeteer-core)
+## Provisioning (operator, isolated first)
+Create a dedicated mode-0700 runtime directory, separate from both repositories,
+with a mode-0600 `owners.json` containing `{}`. Use the example configuration
+below as a checklist, not a live secret file. Generate a new random 48-byte
+bridge key and provision it privately to both services. The renderer deliberately
+loads an empty environment file and isolated jobs/media/output paths; never copy
+the live plugin .env. The installed plugin source and its Python environment
+provide the actual render job pipeline. Native ffmpeg/ffprobe and Pillow are
+required; use the packaged DejaVu font subset.
 
-The Minu Node gateway (`server/minu-yt-gateway.mjs`) is already version-controlled in this repo
-and has since been hardened (fail-closed startup). The Radeon's `studio-qa/minu-yt-gateway.mjs`
-(sha `d1e9e289…`) is the pre-hardening copy: the sync script **verifies its checksum but does
-not copy it** — the repo copy supersedes it.
-
-## Pinned checksums (8 verified source files)
-See `sync-from-radeon.sh` (ALLOW table). The script rsyncs each file individually and aborts on
-any SHA-256 mismatch, so only the exact verified bytes can land.
-
-## Excluded (never copied — allowlist only)
-Runtime data (`*.db`, `*.sqlite*`), credentials (`server.key`, `*.env`), and fixtures
-(`studio-qa/evidence/`, rendered/fictional media). Enforced two ways: the sync script copies
-only allowlisted single files, and `.gitignore` here blocks these patterns.
-
-## How to populate (AFTER the Granite comparison finishes on the Radeon)
-```bash
-bash server/bridge/sync-from-radeon.sh   # verifies 8 checksums, places 7 files
-git status && git add server/bridge && git commit -m "rc2(B1): version-control verified bridge files"
+With private variables loaded in the shell:
+```sh
+/path/to/plugin/.venv/bin/python server/bridge/gateway/bridge_endpoint.py
+NODE_ENV=production node server/minu-yt-gateway.mjs
 ```
-Status: **files pending copy** — scaffolding, allowlist, checksums and `.gitignore` are committed;
-the verified bytes are copied only when the Radeon is free. No deploy.
+
+Each verified Supabase JWT must have the correct issuer, audience and immutable
+subject. Configure the real project's asymmetric JWKS and a trusted tenant claim.
+For a private single-user workspace explicitly set AUTH_TENANT_CLAIM=sub.
+Never use user_metadata, a preview cookie or a guessed owner in production.
+The existing Minu Supabase project was unreachable during readiness checks;
+verify the correct active project and asymmetric signing configuration before
+enabling the feature in production.
+
+Register licensed/user-provided media only with the operator's explicit verified
+owner assignment; this copies bytes, checks size, hashes, and atomically installs
+an owner-scoped manifest entry. It does not overwrite or expose local paths:
+```sh
+python3 server/bridge/gateway/register_asset.py --tenant OWNER_TENANT --owner OWNER_ID --asset clip-01 --source /absolute/approved/clip.mp4
+```
+Browser imports download only authorized assets. This does not yet implement
+arbitrary browser-to-server media ingestion. Draft reopen rechecks asset ownership.
+
+## Private upload and AI
+Both real private upload and the actual local RZ Director are disabled by default.
+To enable them, provision the explicit optional configuration in the example
+file. Approve a single owner-to-YouTube-channel binding and isolated render media
+root before a real private upload. Keep the real provider API key server-only.
+No public/unlisted/scheduled publish, duplicate retries, or paid AI provider calls
+are enabled. The offline shot template is not an AI model. OpenAI/Claude remain
+disabled until their own provider and budget approvals.
+
+## QA
+The original RC2 source manifest remains as lineage; the candidate has a separate
+manifest. Run backend native-render, register-asset, runtime, store and gateway
+tests, then root/vendor tests and build. The genuine-route browser QA uses an
+ephemeral signed JWT, fictional silent video, local provider fixture, real ffmpeg
+and a mock publish only. No production deployment or real OAuth calls are part of
+this rehearsal.

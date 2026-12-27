@@ -56,7 +56,7 @@ export function createStudioShell(opts: StudioShellOptions) {
       set({ job: submitted });
       const done = await opts.client.pollRender(submitted.job_id, { onProgress: (j) => set({ job: j }) });
       if (done.status === 'succeeded' && done.result?.media_name) {
-        set({ status: 'rendered', job: done, mediaName: done.result.media_name, mediaUrl: opts.client.mediaUrl(done.result.media_name), section: 'timeline' });
+        set({ status: 'rendered', job: done, mediaName: done.result.media_name, mediaUrl: await opts.client.authorizedMediaUrl(done.job_id,done.result.media_name), section: 'timeline' });
       } else {
         set({ status: 'error', job: done, error: done.error || `Render ${done.status}.` });
       }
@@ -96,13 +96,23 @@ export function createStudioShell(opts: StudioShellOptions) {
       await runRender(doc);
     },
 
+    async refreshPreview(): Promise<void> {
+      if (!state.job?.job_id || !state.mediaName) return;
+      try { set({ mediaUrl: await opts.client.authorizedMediaUrl(state.job.job_id,state.mediaName) }); }
+      catch(e) { set({ error: e instanceof Error ? e.message : String(e) }); }
+    },
+    async refreshUpload(): Promise<void> {
+      if (!state.job?.job_id || !state.receipt || state.receipt.test_mode) return;
+      try { const receipt = await opts.client.publishStatus(state.job.job_id); set({ receipt, status:receipt.upload_status==='succeeded'?'published':'rendered' }); }
+      catch(e) { set({ error: e instanceof Error ? e.message : String(e) }); }
+    },
     /** Publish — mocked in preview/test mode; never a real post there. */
-    async publish(args: { title?: string; visibility?: 'private' | 'unlisted' | 'public' } = {}): Promise<void> {
+    async publish(args: { title?: string; visibility?: 'private' | 'unlisted' | 'public'; contains_synthetic_media?: boolean; made_for_kids?: boolean } = {}): Promise<void> {
       if (!state.mediaName) { set({ status: 'error', error: 'Nothing rendered to publish yet.' }); return; }
       set({ status: 'publishing', receipt: undefined });
       try {
-        const receipt = await opts.client.publish({ job_id: state.job?.job_id, media_name: state.mediaName, title: args.title, visibility: args.visibility ?? 'private' });
-        set({ status: 'published', receipt, section: 'publish' });
+        const receipt = await opts.client.publish({ job_id: state.job?.job_id, media_name: state.mediaName, title: args.title, visibility: args.visibility ?? 'private', contains_synthetic_media:args.contains_synthetic_media, made_for_kids:args.made_for_kids });
+        set({ status: receipt.test_mode || receipt.upload_status === 'succeeded' ? 'published' : 'rendered', receipt, section: 'publish' });
       } catch (e) {
         set({ status: 'error', error: e instanceof Error ? e.message : String(e) });
       }

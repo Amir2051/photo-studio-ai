@@ -7,7 +7,7 @@ import sys
 import tempfile
 import threading
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gateway"))
 from job_store import JobStore
 from media_util import safe_media_path, parse_range
 
