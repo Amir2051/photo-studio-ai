@@ -22,7 +22,10 @@
 
   let aspectId = 'vertical';
   $: canvas = aspectToCanvas(aspectId);
-  $: context = { owner, authorizedAssets, canvas } as DirectorContext;
+  // Build the director context eagerly (not in a reactive `$:`), because the shell is created
+  // during top-level script init — before reactive statements run. Props (owner, authorizedAssets)
+  // are already bound here.
+  const context: DirectorContext = { owner, authorizedAssets, canvas: { ...aspectToCanvas(aspectId), fps: 30 } };
 
   const shell = createStudioShell({ client, registry, context, defaultProvider: 'rz-local' });
   const ui = writable(shell.getState());
