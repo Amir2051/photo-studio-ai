@@ -1,0 +1,249 @@
+diff --git a/server/ai/budget.mjs b/server/ai/budget.mjs
+index eb4d907..93b6b62 100644
+--- a/server/ai/budget.mjs
++++ b/server/ai/budget.mjs
+@@ -1,13 +1,21 @@
+-// Server-side spending control. The only authorized pilot ceiling is the
+-// Mistral/OpenRouter $0.05 cumulative maximum. It is a hard ceiling: no
+-// automatic increases, no resets on restart, no use of the account balance as
+-// an authorization mechanism.
++// Server-side spending controls. A per-request ceiling is supplied by the MIA
++// route and checked before provider access; the cumulative ceiling is
++// process-local until durable storage is configured. Neither limit increases automatically.
+ 
+-export const MISTRAL_PILOT_CEILING_USD = 0.05;
++export const MAX_MIA_REQUEST_COST_USD = 0.001;
++export const MIA_CUMULATIVE_PROCESS_CEILING_USD = 0.05;
++// Backward-compatible name retained for the existing controlled-pilot tests.
++export const MISTRAL_PILOT_CEILING_USD = MIA_CUMULATIVE_PROCESS_CEILING_USD;
++
++export function withinRequestCostLimit(estimatedCostUsd, maxEstimatedCostUsd = MAX_MIA_REQUEST_COST_USD) {
++  return typeof estimatedCostUsd === 'number' && Number.isFinite(estimatedCostUsd) && estimatedCostUsd > 0 &&
++    typeof maxEstimatedCostUsd === 'number' && Number.isFinite(maxEstimatedCostUsd) && maxEstimatedCostUsd > 0 &&
++    estimatedCostUsd <= maxEstimatedCostUsd;
++}
+ 
+ export function createBudget() {
+   return {
+-    ceilingUsd: MISTRAL_PILOT_CEILING_USD,
++    ceilingUsd: MIA_CUMULATIVE_PROCESS_CEILING_USD,
+     reservedUsd: 0,
+     confirmedUsd: 0,
+     reservations: new Map(),
+diff --git a/server/ai/central-gateway.mjs b/server/ai/central-gateway.mjs
+index b16184c..a251763 100644
+--- a/server/ai/central-gateway.mjs
++++ b/server/ai/central-gateway.mjs
+@@ -40,14 +40,16 @@ export function createCentralGateway(options = {}) {
+     }
+ 
+     const policy = { ...MIA_PRIVACY_POLICY };
+-    // account-level ZDR configuration is not verified; the request-level flags
+-    // can only tighten routing, never relax it. Fail closed if callers try.
++    // Account-level ZDR Only is owner-confirmed but is not read from this
++    // service. Request-level ZDR/data-collection flags are always enforced;
++    // fail closed if callers attempt to relax them.
+     if (request.privacyPolicy && JSON.stringify(request.privacyPolicy) !== JSON.stringify(policy)) {
+       return publicFailure({ error: { code: 'privacy_policy_mismatch', message: 'The request does not match the enforced privacy policy.' } });
+     }
+ 
+     const result = await executeMiaTask({
+       task: request.task,
++      modelId: request.modelId ?? null,
+       inputModalities: request.inputModalities ?? [],
+       outputModalities: request.outputModalities ?? [],
+       miaIdentity: request.miaIdentity ?? null,
+diff --git a/server/ai/execute.mjs b/server/ai/execute.mjs
+index f49c778..7b42606 100644
+--- a/server/ai/execute.mjs
++++ b/server/ai/execute.mjs
+@@ -5,7 +5,7 @@
+ import { randomUUID } from 'node:crypto';
+ import { routeTask } from './router.mjs';
+ import { requirePaidConsent } from './consent.mjs';
+-import { reserveSpend, releaseSpend, confirmSpend } from './budget.mjs';
++import { reserveSpend, releaseSpend, confirmSpend, withinRequestCostLimit } from './budget.mjs';
+ import { appendAttempt } from './ledger.mjs';
+ import { getProvider } from './provider-registry.mjs';
+ import { toPublicError } from './errors.mjs';
+@@ -55,11 +55,12 @@ export async function executeMiaTask({
+   purpose = null,
+   operationId = null,
+   maxEstimatedCostUsd = null,
++  modelId = null,
+ } = {}) {
+   const requestId = randomUUID();
+   const timestamp = now();
+ 
+-  const routed = routeTask({ task, inputModalities, outputModalities, miaIdentity, freeOnly });
++  const routed = routeTask({ task, inputModalities, outputModalities, miaIdentity, freeOnly, modelId });
+   if (!routed.ok) {
+     return reject({ ledger, requestId, timestamp, userRef, task, miaIdentity, error: routed.error, failureCategory: routed.error.code });
+   }
+@@ -97,6 +98,13 @@ export async function executeMiaTask({
+   if (!consent.ok) {
+     return reject({ ledger, requestId, timestamp, userRef, task, miaIdentity, decision, consentRef, error: consent.error });
+   }
++  if (decision.costClass === 'paid' && maxEstimatedCostUsd !== null &&
++      !withinRequestCostLimit(consent.consent?.estimatedCostUsd, maxEstimatedCostUsd)) {
++    return reject({
++      ledger, requestId, timestamp, userRef, task, miaIdentity, decision, consentRef,
++      error: { code: 'request_cost_ceiling_exceeded', message: 'The estimated request cost exceeds the approved per-request ceiling. No request was sent.' },
++    });
++  }
+ 
+   let reservation = { ok: true };
+   if (decision.costClass === 'paid') {
+@@ -126,6 +134,7 @@ export async function executeMiaTask({
+     const provider = getProvider(decision.providerId);
+     result = await provider.chat({
+       model: decision.providerModelId,
++      providerOrder: decision.providerOrder,
+       messages,
+       apiKey,
+       maxTokens,
+diff --git a/server/ai/index.mjs b/server/ai/index.mjs
+index c33950c..0153fd2 100644
+--- a/server/ai/index.mjs
++++ b/server/ai/index.mjs
+@@ -8,7 +8,7 @@ import { createCentralGateway } from './central-gateway.mjs';
+ 
+ export async function executeTextTask({
+   providerId = 'openrouter',
+-  modelId = 'mistralai/mistral-nemo',
++  modelId = 'qwen/qwen3.8-27b',
+   messages = [],
+   apiKey = null,
+   maxTokens = 500,
+@@ -28,6 +28,7 @@ export async function executeTextTask({
+   return gateway.run({
+     task: 'chat',
+     miaIdentity: model.miaIdentity,
++    modelId,
+     messages,
+     maxTokens,
+     signal,
+diff --git a/server/ai/model-registry.mjs b/server/ai/model-registry.mjs
+index ac12712..66f3d7e 100644
+--- a/server/ai/model-registry.mjs
++++ b/server/ai/model-registry.mjs
+@@ -10,6 +10,7 @@ export const COST_UNKNOWN = 'unknown';
+ 
+ export const MIA_IDENTITIES = {
+   assistant: 'MIA Assistant',
++  qwenAssistant: 'MIA Qwen Assistant',
+   video: 'MIA Video Intelligence',
+   advanced: 'MIA Advanced Analysis',
+ };
+@@ -98,6 +99,37 @@ export const MODELS = [
+     adapterAvailable: false,
+     liveExecutionEnabled: false,
+   },
++  {
++    // Primary MIA model: pinned to the Near AI endpoint listed in OpenRouter's
++    // ZDR endpoint registry. Prices are USD per token for that exact endpoint.
++    id: 'qwen/qwen3.8-27b',
++    provider: 'openrouter',
++    name: 'Qwen3.8 27B (Near AI · ZDR)',
++    declaredCost: COST_PAID,
++    pricing: { promptPerToken: 0.04 / 1_000_000, completionPerToken: 1.35 / 1_000_000 },
++    capabilities: {
++      ...noCapabilities,
++      text: true,
++      generalChat: true,
++      editingInstructions: true,
++      vision: true,
++      sceneAnalysis: true,
++    },
++    verified: true,
++    miaIdentity: MIA_IDENTITIES.qwenAssistant,
++    providerModelId: 'qwen/qwen3.8-27b',
++    providerOrder: ['Near AI'],
++    modelVersion: '2026-08-14',
++    inputModalities: ['text', 'image'],
++    outputModalities: ['text'],
++    contextWindow: 262144,
++    pricingStatus: 'verified',
++    pricingSource: 'OpenRouter ZDR endpoint registry: Near AI / near-ai/fp8, retrieved 2026-11-21',
++    availability: 'adapter-ready',
++    adapterAvailable: true,
++    // Keep live execution disabled until a separate bounded Qwen pilot is approved.
++    liveExecutionEnabled: false,
++  },
+ ];
+ 
+ // OpenRouter sentinels: -1 = dynamic router (unknown final price), 0 = an
+diff --git a/server/ai/providers/openrouter.mjs b/server/ai/providers/openrouter.mjs
+index ab46651..83e03d7 100644
+--- a/server/ai/providers/openrouter.mjs
++++ b/server/ai/providers/openrouter.mjs
+@@ -19,7 +19,7 @@ export function createOpenRouterAdapter(options = {}) {
+   const baseUrl = (options.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/$/, '');
+ 
+   async function chat({
+-    model, messages, apiKey, maxTokens = 500, signal, fetchImpl: callFetch,
++    model, providerOrder = null, messages, apiKey, maxTokens = 500, signal, fetchImpl: callFetch,
+     privacyPolicy = null, testGrant = null, purpose = null, source = 'browser',
+     maxEstimatedCostUsd = null, toolsPresent = false, attachmentCount = 0,
+     operationId = null,
+@@ -70,10 +70,11 @@ export function createOpenRouterAdapter(options = {}) {
+         data_collection: privacyPolicy.dataCollection === 'deny' ? 'deny' : 'allow',
+         allow_fallbacks: privacyPolicy.allowFallbacks === false ? false : true,
+         ...(privacyPolicy.requireParameters === true ? { require_parameters: true } : {}),
++        ...(Array.isArray(providerOrder) && providerOrder.length > 0 ? { order: [...providerOrder] } : {}),
+       };
+     }
+     // If the policy cannot be applied, fail before transmission.
+-    if (!body.provider || body.provider.zdr !== true || body.provider.data_collection !== 'deny' || body.provider.allow_fallbacks !== false) {
++    if (!body.provider || body.provider.zdr !== true || body.provider.data_collection !== 'deny' || body.provider.allow_fallbacks !== false || (providerOrder && (!Array.isArray(body.provider.order) || body.provider.order.length !== providerOrder.length || body.provider.order.some((name, index) => name !== providerOrder[index])))) {
+       throw new ProviderUnavailableError('The privacy policy cannot be applied to this provider.');
+     }
+ 
+diff --git a/server/ai/router.mjs b/server/ai/router.mjs
+index a3bf900..74dc777 100644
+--- a/server/ai/router.mjs
++++ b/server/ai/router.mjs
+@@ -25,11 +25,25 @@ export function routeTask({
+   outputModalities = [],
+   miaIdentity = null,
+   freeOnly = false,
++  modelId = null,
+ } = {}) {
+   const spec = TASKS[task];
+   if (!spec) {
+     return failure('unsupported_task', `Task ${String(task)} is not recognized.`, 'MIA cannot route this task.');
+   }
++  if (spec.inputAnyOf.some((m) => m !== 'text') && inputModalities.length === 0) {
++    const matchingMediaModel = listModels().some((model) =>
++      (!miaIdentity || model.miaIdentity === miaIdentity) &&
++      model.capabilities[spec.capability] &&
++      model.inputModalities.some((modality) => spec.inputAnyOf.includes(modality)),
++    );
++    if (matchingMediaModel) {
++      const rejected = listModels()
++        .filter((model) => (!miaIdentity || model.miaIdentity === miaIdentity) && model.capabilities[spec.capability])
++        .map((model) => ({ modelId: model.id, reason: 'missing explicit media input' }));
++      return failure('unsupported_modality', 'An explicit image, video, or audio input modality is required for this task.', 'MIA cannot perform this task without an explicit media input.', rejected);
++    }
++  }
+   if (inputModalities.some((m) => !spec.inputAnyOf.includes(m))) {
+     return failure('unsupported_modality', 'The requested input modality is not supported for this task.', 'MIA cannot accept this kind of input for the task.');
+   }
+@@ -40,7 +54,8 @@ export function routeTask({
+   const rejected = [];
+   for (const model of listModels()) {
+     let reason = null;
+-    if (miaIdentity && model.miaIdentity !== miaIdentity) reason = 'different MIA identity';
++    if (modelId && model.id !== modelId) reason = 'different selected model';
++    else if (miaIdentity && model.miaIdentity !== miaIdentity) reason = 'different MIA identity';
+     else if (!model.capabilities[spec.capability]) reason = `missing capability ${spec.capability}`;
+     else if (!model.inputModalities.some((m) => spec.inputAnyOf.includes(m))) reason = 'input modality unsupported';
+     else if (!model.outputModalities.some((m) => spec.outputAnyOf.includes(m))) reason = 'output modality unsupported';
+@@ -57,6 +72,7 @@ export function routeTask({
+       modelId: model.id,
+       providerId: model.provider,
+       providerModelId: model.providerModelId,
++      providerOrder: model.providerOrder ?? null,
+       modelVersion: model.modelVersion,
+       miaIdentity: model.miaIdentity,
+       task,

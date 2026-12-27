@@ -1,0 +1,165 @@
+diff --git a/server/guest-signal.mjs b/server/guest-signal.mjs
+index 2808fea..cc757e3 100644
+--- a/server/guest-signal.mjs
++++ b/server/guest-signal.mjs
+@@ -7,7 +7,7 @@ import { createDeviceRegistry } from './device-registry.mjs';
+ const MAX_ROOMS = 200;
+ const MAX_GUESTS = 4;
+ const MAX_SIGNAL_BYTES = 64 * 1024;
+-const MAX_CONNECTIONS_PER_IP = 12;
++const MAX_CONNECTIONS_PER_IP = 128;
+ const ROOM_CODE = /^[A-Z0-9]{6,10}$/;
+ const TOKEN = /^[A-Za-z0-9_-]{32,96}$/;
+ 
+@@ -39,7 +39,7 @@ const validIceCandidate = candidate => candidate === null || (
+ );
+ const roomCode = () => randomBytes(5).toString('hex').toUpperCase();
+ 
+-export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now = Date.now, maxRooms = MAX_ROOMS, maxGuests = MAX_GUESTS, allowedOrigins = [], turnUrls = [], turnSharedSecret = '', turnCredentialTtlSeconds = 3600, deviceRegistry = null, deviceRegistryOptions = {} } = {}) {
++export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now = Date.now, maxRooms = MAX_ROOMS, maxGuests = MAX_GUESTS, allowedOrigins = [], turnUrls = [], turnSharedSecret = '', turnCredentialTtlSeconds = 14400, deviceRegistry = null, deviceRegistryOptions = {} } = {}) {
+   function iceServers(roomCode) { const servers = [{ urls: ['stun:stun.l.google.com:19302'] }]; if (turnUrls.length && turnSharedSecret) { const expiry = Math.floor(now() / 1000) + turnCredentialTtlSeconds; const username = `${expiry}:${roomCode}`; const credential = createHmac('sha1', turnSharedSecret).update(username).digest('base64'); servers.push({ urls: turnUrls, username, credential }); } return servers; }
+   const registry = deviceRegistry || createDeviceRegistry({ ...deviceRegistryOptions, now });
+   const rooms = new Map();
+@@ -79,10 +79,11 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now
+       // Authenticate before consuming the creation quota: rejected/expired sessions
+       // must not let a client exhaust its own room allowance.
+       const ip = requestIp(req);
+-      const bucket = roomCreationBuckets.get(ip) || { start: now(), count: 0 };
++      const quotaKey = ownerUserId ? `user:${ownerUserId}` : `ip:${ip}`;
++      const bucket = roomCreationBuckets.get(quotaKey) || { start: now(), count: 0 };
+       if (now() - bucket.start >= 10 * 60 * 1000) { bucket.start = now(); bucket.count = 0; }
+-      bucket.count += 1; roomCreationBuckets.set(ip, bucket);
+-      if (bucket.count > 5) return json(res, 429, { error: 'Room creation limit reached. Try again later.' }, origin);
++      bucket.count += 1; roomCreationBuckets.set(quotaKey, bucket);
++      if (bucket.count > (ownerUserId ? 40 : 5)) return json(res, 429, { error: 'Room creation limit reached. Try again later.' }, origin);
+       for (const [code, room] of rooms) if (room.closed) closeRoom(code);
+       if (rooms.size >= maxRooms) return json(res, 503, { error: 'Room capacity reached. Try again later.' }, origin);
+       let code; do { code = roomCode(); } while (rooms.has(code));
+@@ -184,7 +185,7 @@ export function createGuestSignalServer({ host = '127.0.0.1', port = 18788, now
+ }
+ 
+ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+-  const config = { host: process.env.GUEST_SIGNAL_HOST || '127.0.0.1', port: Number(process.env.PORT || process.env.GUEST_SIGNAL_PORT || 18788), allowedOrigins: (process.env.GUEST_ALLOWED_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean), turnUrls: (process.env.GUEST_TURN_URLS || '').split(',').map(v => v.trim()).filter(Boolean), turnSharedSecret: process.env.GUEST_TURN_SHARED_SECRET || '', turnCredentialTtlSeconds: Number(process.env.GUEST_TURN_CREDENTIAL_TTL || 3600) };
++  const config = { host: process.env.GUEST_SIGNAL_HOST || '127.0.0.1', port: Number(process.env.PORT || process.env.GUEST_SIGNAL_PORT || 18788), allowedOrigins: (process.env.GUEST_ALLOWED_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean), turnUrls: (process.env.GUEST_TURN_URLS || '').split(',').map(v => v.trim()).filter(Boolean), turnSharedSecret: process.env.GUEST_TURN_SHARED_SECRET || '', turnCredentialTtlSeconds: Number(process.env.GUEST_TURN_CREDENTIAL_TTL || 14400) };
+   const app = createGuestSignalServer(config);
+   app.listen().then(address => process.stdout.write(`Guest signaling listening on ${address.address}:${address.port}\n`));
+ }
+diff --git a/tests/server-guest-signal.test.ts b/tests/server-guest-signal.test.ts
+index 0707f21..d434b8b 100644
+--- a/tests/server-guest-signal.test.ts
++++ b/tests/server-guest-signal.test.ts
+@@ -115,6 +115,17 @@ describe('guest room signaling', () => {
+     expect((await create('198.51.100.11')).status).toBe(201);
+   });
+ 
++  it('allows independent authenticated accounts to create four rooms each on the same IP', async () => {
++    const registry = { handle: async () => false, authenticateUser: async (token: string) => token, authenticateDevice: async () => null, close: () => {} };
++    const { base } = await start({ deviceRegistry: registry });
++    for (const token of ['account-one', 'account-two', 'account-three']) {
++      for (let i = 0; i < 4; i++) {
++        const response = await fetch(`${base}/api/guest-rooms`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-real-ip': '198.51.100.20' } });
++        expect(response.status).toBe(201);
++      }
++    }
++  });
++
+   it('does not consume the room-creation quota for rejected sign-in sessions', async () => {
+     const registry = {
+       handle: async () => false,
+@@ -218,7 +229,7 @@ describe('guest room signaling', () => {
+     const room = await (await fetch(`${base}/api/guest-rooms`, { method: 'POST' })).json();
+     const host = new WebSocket(`${ws}?room=${room.roomCode}&role=host&token=${room.hostToken}`);
+     const hostReady = await nextMessage(host, 'host-ready');
+-    expect(hostReady.iceServers[1].username).toBe(`1700003600:${room.roomCode}`);
++    expect(hostReady.iceServers[1].username).toBe(`1700014400:${room.roomCode}`);
+     expect(hostReady.iceServers[1].credential).toBeTruthy();
+     host.send(JSON.stringify({ type: 'invite-guests' })); const invite = await nextMessage(host, 'guest-invite');
+     const guests = Array.from({ length: 4 }, () => new WebSocket(`${ws}?room=${room.roomCode}&role=guest&token=${invite.guestToken}`));
+diff --git a/vendor/braincut/src/lib/ui/LiveCameraCapture.svelte b/vendor/braincut/src/lib/ui/LiveCameraCapture.svelte
+index f0e37f2..561f360 100644
+--- a/vendor/braincut/src/lib/ui/LiveCameraCapture.svelte
++++ b/vendor/braincut/src/lib/ui/LiveCameraCapture.svelte
+@@ -36,7 +36,7 @@
+   let startedAt = 0;
+   let timer: ReturnType<typeof setInterval> | null = null;
+   let disposed = false;
+-  const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
++  const phoneSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || (typeof location !== 'undefined' && location.hostname.endsWith('.vercel.app') ? 'https://studio.safenestt.com' : '')).replace(/\/$/, '');
+   let phoneRoomCode = $state('');
+   let phoneHostToken = '';
+   let phoneGuestToken = '';
+@@ -171,7 +171,7 @@
+ 
+   function buildPhoneInviteUrl(): string {
+     const editorRoot = new URL(resolve('/'), location.origin);
+-    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(phoneRoomCode)}&token=${encodeURIComponent(phoneGuestToken)}`;
++    return `${new URL('guest.html', phoneSignalBase === 'https://studio.safenestt.com' ? new URL('/video-studio/', phoneSignalBase) : editorRoot)}#room=${encodeURIComponent(phoneRoomCode)}&token=${encodeURIComponent(phoneGuestToken)}`;
+   }
+ 
+   async function updatePhoneInviteQr() {
+diff --git a/vendor/braincut/src/lib/ui/MultiCameraStudio.svelte b/vendor/braincut/src/lib/ui/MultiCameraStudio.svelte
+index a41361f..f76b33c 100644
+--- a/vendor/braincut/src/lib/ui/MultiCameraStudio.svelte
++++ b/vendor/braincut/src/lib/ui/MultiCameraStudio.svelte
+@@ -139,7 +139,7 @@
+           void createProductionRoom(room.slot);
+         }
+       }
+-    } catch { /* unavailable or invalid browser storage */ }
++    } catch { for (const room of productionRooms) if (!room.socket && !room.busy) void createProductionRoom(room.slot); }
+   }
+ 
+   async function refresh() {
+@@ -336,7 +336,7 @@
+       pc.addEventListener('icegatheringstatechange', check);
+     });
+   }
+-  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || '').replace(/\/$/, '');
++  const guestSignalBase = (import.meta.env.VITE_GUEST_SIGNAL_URL || (typeof location !== 'undefined' && location.hostname.endsWith('.vercel.app') ? 'https://studio.safenestt.com' : '')).replace(/\/$/, '');
+   function roomSocketUrl() { if (guestSignalBase) return `${guestSignalBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')}/ws`; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return `${protocol}//${location.host}/ws`; }
+   function scheduleProductionRoomReconnect(slot: number) {
+     const room = roomFor(slot);
+@@ -388,7 +388,7 @@
+       socket.onmessage = async (event) => {
+         const message = JSON.parse(event.data);
+         if (message.type === 'host-ready') {
+-          patchRoom(slot, { iceServers: message.iceServers ?? roomFor(slot).iceServers, status: 'Room open · share guest invitation' });
++          patchRoom(slot, { iceServers: message.iceServers ?? roomFor(slot).iceServers, status: 'Room open · preparing camera QR' });
+           socket.send(JSON.stringify({ type: 'invite-guests' }));
+         } else if (message.type === 'guest-invite') {
+           patchRoom(slot, { guestToken: message.guestToken }); persistProductionRooms();
+@@ -512,7 +512,7 @@
+   }
+   function buildGuestInviteUrl(slot: number): string {
+     const room = roomFor(slot); const editorRoot = new URL(resolve('/'), location.origin);
+-    return `${new URL('guest.html', editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}`;
++    return `${new URL('guest.html', guestSignalBase === 'https://studio.safenestt.com' ? new URL('/video-studio/', guestSignalBase) : editorRoot)}#room=${encodeURIComponent(room.roomCode)}&token=${encodeURIComponent(room.guestToken)}`;
+   }
+   async function updateGuestInviteQr(slot: number) {
+     const room = roomFor(slot); if (!room.roomCode || !room.guestToken) return;
+@@ -860,7 +860,7 @@
+             {#if room.qrCode}<img class="camera-qr" src={room.qrCode} alt={`Pairing QR code for camera ${room.slot}`}/>{:else}<div class="camera-qr camera-qr-wait">{room.busy ? 'Preparing…' : 'QR loading'}</div>{/if}
+             <strong class="camera-room-code">{room.roomCode || `CAM-${room.slot}`}</strong>
+             <small class="camera-pair-status">{room.status}</small>
+-            <button class="camera-send" onclick={() => sendGuestInvite(room.slot)} disabled={!room.guestToken}>Send Invite</button>
++            {#if !room.socket && !room.busy}<button class="camera-send" onclick={() => createProductionRoom(room.slot)}>Retry pairing</button>{/if}
+             <button class="camera-copy" onclick={() => copyGuestInvite(room.slot)} disabled={!room.guestToken}>Copy Link</button>
+           </div>
+         </div>
+diff --git a/vendor/braincut/static/guest.html b/vendor/braincut/static/guest.html
+index f13cb1e..2b857f1 100644
+--- a/vendor/braincut/static/guest.html
++++ b/vendor/braincut/static/guest.html
+@@ -53,10 +53,10 @@
+  function cleanup(){manualLeave=true;if(deviceHeartbeatTimer)clearInterval(deviceHeartbeatTimer);deviceHeartbeatTimer=null;pendingCandidates=[];if(reconnectTimer)clearTimeout(reconnectTimer);if(disconnectTimer)clearTimeout(disconnectTimer);if(qualityTimer)clearInterval(qualityTimer);if(peer){peer.onconnectionstatechange=null;peer.close();peer=null}if(socket){if(socket.readyState===WebSocket.OPEN)signal({type:'leave'});socket.onclose=null;socket.close();socket=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('localVideo').srcObject=null;$('preview').hidden=true;$('join').classList.remove('hidden');for(const id of ['leave','switch','mic','cam'])$(id).classList.add('hidden');$('answerLabel').hidden=true;$('liveBadge').textContent='CAMERA READY'}
+  async function adaptVideoQuality(){if(!peer)return;try{const stats=await peer.getStats();let rtt=0,loss=0;stats.forEach(report=>{if(report.type==='remote-inbound-rtp'&&report.kind==='video'){rtt=report.roundTripTime||0;loss=report.fractionLost||0}});const constrained=rtt>.35||loss>.08,moderate=rtt>.2||loss>.03,bitrate=constrained?350000:moderate?700000:1800000,scale=constrained?3:moderate?2:1,fps=constrained?15:moderate?24:30;for(const sender of peer.getSenders()){if(sender.track?.kind!=='video')continue;const params=sender.getParameters();params.encodings=params.encodings?.length?params.encodings:[{}];params.encodings[0].maxBitrate=bitrate;params.encodings[0].maxFramerate=fps;params.encodings[0].scaleResolutionDownBy=scale;await sender.setParameters(params)}$('liveBadge').textContent=`LIVE · ${Math.round(bitrate/1000)} kbps`}catch{}}
+  function scheduleReconnect(){if(manualLeave||!stream||reconnectTimer)return;const delay=Math.min(15000,1000*Math.pow(2,reconnectAttempt++));status(`Reconnecting to production room in ${Math.ceil(delay/1000)}s…`);reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectSignaling()},delay)}
+- function connectSignaling(){if(manualLeave||!stream||socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(socket.readyState))return;pendingCandidates=[];const base=$('guest-signal-base')?.content||location.origin;const wsBase=base.replace(/^https:/,'wss:').replace(/^http:/,'ws:');const ws=new WebSocket(`${wsBase}/ws?room=${encodeURIComponent(room)}&role=guest&token=${encodeURIComponent(token)}`);socket=ws;ws.onopen=()=>{reconnectAttempt=0;status('Secure room connected · waiting for producer…')};ws.onmessage=async event=>{const message=JSON.parse(event.data);if(message.type==='guest-ready'){iceServers=message.iceServers||iceServers;if(deviceCredential)signal({type:'device-auth',credential:deviceCredential});status(deviceCredential?'Verifying registered device…':'Joined production room · waiting for producer to connect.');$('join').classList.add('hidden');$('leave').classList.remove('hidden');$('switch').classList.remove('hidden');$('mic').classList.remove('hidden');$('cam').classList.remove('hidden')}else if(message.type==='device-auth-result'){if(message.ok){status(`Registered as ${message.device?.name||'approved device'} · waiting for producer…`);if(deviceHeartbeatTimer)clearInterval(deviceHeartbeatTimer);deviceHeartbeatTimer=setInterval(()=>signal({type:'device-heartbeat',credential:deviceCredential}),20000)}else{status(message.error||'This device could not be verified.');cleanup()}}else if(message.type==='candidate'){if(peer?.remoteDescription)await peer.addIceCandidate(message.candidate).catch(()=>status('A network candidate could not be applied.'));else pendingCandidates.push(message.candidate)}else if(message.type==='offer')await acceptOffer(message.sdp);else if(message.type==='host-control'){if(message.action==='mute-audio'||message.action==='enable-audio'){stream?.getAudioTracks().forEach(t=>t.enabled=message.action==='enable-audio');signal({type:'guest-status',status:message.action==='enable-audio'?'mic-on':'mic-off'});status(message.action==='mute-audio'?'Producer muted your microphone.':'Producer enabled your microphone.')}if(message.action==='disable-video'||message.action==='enable-video'){stream?.getVideoTracks().forEach(t=>t.enabled=message.action==='enable-video');signal({type:'guest-status',status:message.action==='enable-video'?'camera-on':'camera-off'});status(message.action==='disable-video'?'Producer turned off your camera.':'Producer enabled your camera.')}if(message.action==='kick'){status('The producer removed you from the room.');cleanup()}}else if(message.type==='room-closed'){status('The producer closed this room.');cleanup()}else if(message.type==='error'){status(message.message);cleanup()}};ws.onerror=()=>status('Room signaling connection failed. Reconnecting…');ws.onclose=()=>{if(socket===ws)socket=null;if(stream&&!manualLeave)scheduleReconnect()}}
++ function connectSignaling(){if(manualLeave||!stream||socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(socket.readyState))return;pendingCandidates=[];const base=$('guest-signal-base')?.content||location.origin;const wsBase=base.replace(/^https:/,'wss:').replace(/^http:/,'ws:');const ws=new WebSocket(`${wsBase}/ws?room=${encodeURIComponent(room)}&role=guest&token=${encodeURIComponent(token)}`);socket=ws;ws.onopen=()=>{reconnectAttempt=0;status('Secure room connected · waiting for producer…')};ws.onmessage=async event=>{const message=JSON.parse(event.data);if(message.type==='guest-ready'){iceServers=message.iceServers||iceServers;status(deviceCredential?'Verifying registered device…':'Joined production room · waiting for producer to connect.');$('join').classList.add('hidden');$('leave').classList.remove('hidden');$('switch').classList.remove('hidden');$('mic').classList.remove('hidden');$('cam').classList.remove('hidden')}else if(message.type==='device-auth-result'){if(message.ok){status(`Registered as ${message.device?.name||'approved device'} · waiting for producer…`);if(deviceHeartbeatTimer)clearInterval(deviceHeartbeatTimer);deviceHeartbeatTimer=setInterval(()=>signal({type:'device-heartbeat',credential:deviceCredential}),20000)}else{status(message.error||'This device could not be verified.');cleanup()}}else if(message.type==='candidate'){if(peer?.remoteDescription)await peer.addIceCandidate(message.candidate).catch(()=>status('A network candidate could not be applied.'));else pendingCandidates.push(message.candidate)}else if(message.type==='offer')await acceptOffer(message.sdp);else if(message.type==='host-control'){if(message.action==='mute-audio'||message.action==='enable-audio'){stream?.getAudioTracks().forEach(t=>t.enabled=message.action==='enable-audio');signal({type:'guest-status',status:message.action==='enable-audio'?'mic-on':'mic-off'});status(message.action==='mute-audio'?'Producer muted your microphone.':'Producer enabled your microphone.')}if(message.action==='disable-video'||message.action==='enable-video'){stream?.getVideoTracks().forEach(t=>t.enabled=message.action==='enable-video');signal({type:'guest-status',status:message.action==='enable-video'?'camera-on':'camera-off'});status(message.action==='disable-video'?'Producer turned off your camera.':'Producer enabled your camera.')}if(message.action==='kick'){status('The producer removed you from the room.');cleanup()}}else if(message.type==='room-closed'){status('The producer closed this room.');cleanup()}else if(message.type==='error'){status(message.message);cleanup()}};ws.onerror=()=>status('Room signaling connection failed. Reconnecting…');ws.onclose=()=>{if(socket===ws)socket=null;if(stream&&!manualLeave)scheduleReconnect()}}
+  async function acceptOffer(sdp){try{status('Producer is connecting your camera and microphone…');if(peer){peer.onconnectionstatechange=null;peer.close()}peer=new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle'});stream.getTracks().forEach(track=>peer.addTrack(track,stream));peer.onicecandidate=e=>signal({type:'candidate',candidate:e.candidate?.toJSON()??null});peer.onconnectionstatechange=()=>{if(!peer)return;$('liveBadge').textContent=peer.connectionState==='connected'?'CONNECTED':peer.connectionState.toUpperCase();if(peer.connectionState==='connected'){status('Connected · your camera and microphone are live with the producer.');if(disconnectTimer)clearTimeout(disconnectTimer);disconnectTimer=null;if(qualityTimer)clearInterval(qualityTimer);qualityTimer=setInterval(()=>void adaptVideoQuality(),3000);void adaptVideoQuality()}else if(peer.connectionState==='disconnected'||peer.connectionState==='failed'){status(`Connection ${peer.connectionState}. Attempting to reconnect…`);if(disconnectTimer)clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>{if(peer&&['failed','disconnected'].includes(peer.connectionState)){if(socket){signal({type:'leave'});socket.close();socket=null}else scheduleReconnect()}},peer.connectionState==='failed'?0:5000)}};await peer.setRemoteDescription({type:'offer',sdp});for(const candidate of pendingCandidates.splice(0))await peer.addIceCandidate(candidate);const answer=await peer.createAnswer();await peer.setLocalDescription(answer);signal({type:'answer',sdp:peer.localDescription?.sdp});status('Answer sent · establishing secure video connection…');$('answerLabel').hidden=false}catch(e){status(e instanceof Error?e.message:'Could not answer the producer connection.')}}
+  async function acquireMedia(){const selectedCamera=$('camera').value,facing=$('facing').value,selectedMic=$('microphone').value;const audio=selectedMic?{deviceId:{exact:selectedMic},echoCancellation:true,noiseSuppression:true}:{echoCancellation:true,noiseSuppression:true};if($('videoSource').value==='screen'){if(!navigator.mediaDevices.getDisplayMedia)throw Error('Screen sharing is not supported by this browser. Use a current desktop browser.');const display=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:30}},audio:false});const microphone=await navigator.mediaDevices.getUserMedia({video:false,audio});const combined=new MediaStream([...display.getVideoTracks(),...microphone.getAudioTracks()]);display.getVideoTracks()[0]?.addEventListener('ended',()=>{if(stream===combined){status('Screen sharing stopped.');cleanup()}},{once:true});return combined}const video=selectedCamera?{deviceId:{exact:selectedCamera},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}};return navigator.mediaDevices.getUserMedia({video,audio})}
+- async function join(){if(busy)return;busy=true;$('join').disabled=true;manualLeave=false;try{const url=new URL(location.href);const activeDeviceId=localStorage.getItem('minuStudio:activeDeviceId');deviceCredential=activeDeviceId?localStorage.getItem(`minuStudio:device:${activeDeviceId}`)||'':'';room=($('room').value||url.searchParams.get('room')||'').trim().toUpperCase();let supplied=$('token').value.trim()||url.searchParams.get('token')||'';if(supplied.startsWith('http')){const link=new URL(supplied);const linkHash=new URLSearchParams(link.hash.slice(1));room=linkHash.get('room')||link.searchParams.get('room')||room;supplied=linkHash.get('token')||link.searchParams.get('token')||''}token=supplied;if(!room||!token)throw Error('Open the private invitation link from your producer.');if(!navigator.mediaDevices?.getUserMedia)throw Error('This browser needs HTTPS and camera permission support. Open the link in Safari or Chrome.');status('Requesting camera and microphone permission…');stream=await acquireMedia();$('localVideo').srcObject=stream;$('preview').hidden=false;await $('localVideo').play();await devices();connectSignaling();$('join').classList.add('hidden');$('leave').classList.remove('hidden');$('switch').classList.toggle('hidden',$('videoSource').value==='screen');$('mic').classList.remove('hidden');$('cam').classList.remove('hidden');$('mic').textContent='Mute microphone';$('cam').textContent='Turn camera off'}catch(e){status(e instanceof Error?e.message:'Could not join the production room.');cleanup()}finally{busy=false;$('join').disabled=false}}
++ async function join(){if(busy)return;busy=true;$('join').disabled=true;manualLeave=false;try{const url=new URL(location.href);deviceCredential='';room=($('room').value||url.searchParams.get('room')||'').trim().toUpperCase();let supplied=$('token').value.trim()||url.searchParams.get('token')||'';if(supplied.startsWith('http')){const link=new URL(supplied);const linkHash=new URLSearchParams(link.hash.slice(1));room=linkHash.get('room')||link.searchParams.get('room')||room;supplied=linkHash.get('token')||link.searchParams.get('token')||''}token=supplied;if(!room||!token)throw Error('Open the private invitation link from your producer.');if(!navigator.mediaDevices?.getUserMedia)throw Error('This browser needs HTTPS and camera permission support. Open the link in Safari or Chrome.');status('Requesting camera and microphone permission…');stream=await acquireMedia();$('localVideo').srcObject=stream;$('preview').hidden=false;await $('localVideo').play();await devices();connectSignaling();$('join').classList.add('hidden');$('leave').classList.remove('hidden');$('switch').classList.toggle('hidden',$('videoSource').value==='screen');$('mic').classList.remove('hidden');$('cam').classList.remove('hidden');$('mic').textContent='Mute microphone';$('cam').textContent='Turn camera off'}catch(e){status(e instanceof Error?e.message:'Could not join the production room.');cleanup()}finally{busy=false;$('join').disabled=false}}
+  async function switchCamera(){if(!stream)return;try{const nextFacing=$('facing').value==='environment'?'user':'environment';const replacement=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:nextFacing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});const nextTrack=replacement.getVideoTracks()[0];if(!nextTrack)throw Error('The selected camera did not provide a video track.');const sender=peer?.getSenders().find(item=>item.track?.kind==='video');if(sender)await sender.replaceTrack(nextTrack);const previous=stream.getVideoTracks()[0];if(previous){stream.removeTrack(previous);previous.stop()}stream.addTrack(nextTrack);$('localVideo').srcObject=stream;$('facing').value=nextFacing;$('camera').value='';await devices();status(`Switched to ${nextFacing==='environment'?'rear':'front'} camera.`)}catch(e){status(e instanceof Error?e.message:'Could not switch camera. Check camera permissions and try again.')}}
+  $('join').addEventListener('click',join);$('switch').addEventListener('click',switchCamera);$('videoSource').addEventListener('change',()=>{$('camera').disabled=$('videoSource').value==='screen';$('facing').disabled=$('videoSource').value==='screen';});$('leave').addEventListener('click',()=>{cleanup();status('You left the production room.')});$('mic').addEventListener('click',()=>{const track=stream?.getAudioTracks()[0];if(!track)return;track.enabled=!track.enabled;$('mic').textContent=track.enabled?'Mute microphone':'Unmute microphone';signal({type:'guest-status',status:track.enabled?'mic-on':'mic-off'});});$('cam').addEventListener('click',()=>{const track=stream?.getVideoTracks()[0];if(!track)return;track.enabled=!track.enabled;$('cam').textContent=track.enabled?'Turn camera off':'Turn camera on';signal({type:'guest-status',status:track.enabled?'camera-on':'camera-off'});});devices();navigator.mediaDevices?.addEventListener?.('devicechange',devices);window.addEventListener('pagehide',cleanup);
+ })();
