@@ -49,17 +49,20 @@
       // surfaced in the UI via an empty timeline; the Director path still works
       console.error('preview seed failed', e);
     }
-    // Dev-only test affordance (isolated preview route): script real clip trims through braincut's
-    // store so QA can edit clips programmatically, then inspect the adapter export.
-    (window as unknown as { __minuTest?: unknown }).__minuTest = {
-      clipCount: () => { const p = get(projectStore); return p ? p.sequences[0].tracks.reduce((n, t) => n + t.clips.length, 0) : 0; },
-      trimClip: (clipId: string, inS: number, durS: number) => {
-        let hit = false;
-        editSequence('test-trim', (seq) => { for (const t of seq.tracks) { const c = t.clips.find((x) => x.id === clipId); if (c) { c.in = inS; c.duration = durS; hit = true; } } });
-        return hit;
-      },
-      exportNow: () => { const p = get(projectStore); return p ? exportProject(p, { owner, resolveAsset }) : null; },
-    };
+    // Dev/QA-only test affordance, compiled out of production builds: it only exists when the build
+    // was made with VITE_MINU_QA_HOOK=1, so a normal `vite build` strips this block (dead-code
+    // elimination of `if (false)`). Lets QA script real clip trims through braincut's store.
+    if (import.meta.env.VITE_MINU_QA_HOOK) {
+      (window as unknown as { __minuTest?: unknown }).__minuTest = {
+        clipCount: () => { const p = get(projectStore); return p ? p.sequences[0].tracks.reduce((n, t) => n + t.clips.length, 0) : 0; },
+        trimClip: (clipId: string, inS: number, durS: number) => {
+          let hit = false;
+          editSequence('test-trim', (seq) => { for (const t of seq.tracks) { const c = t.clips.find((x) => x.id === clipId); if (c) { c.in = inS; c.duration = durS; hit = true; } } });
+          return hit;
+        },
+        exportNow: () => { const p = get(projectStore); return p ? exportProject(p, { owner, resolveAsset }) : null; },
+      };
+    }
   });
 </script>
 

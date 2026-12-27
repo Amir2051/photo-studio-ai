@@ -19,6 +19,10 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 const BODY_LIMIT = 512 * 1024;
 const RATE_WINDOW_MS = 60000;
 const DEFAULT_RATE_LIMIT = 30;
+// Ranged media GETs are owner-scoped and already authorized upstream; a normal <video>
+// element issues many byte-range requests during seek/playback, so they get their own
+// generous per-owner budget instead of consuming the strict API (render/job) limit.
+const MEDIA_RATE_LIMIT = 600;
 const UPSTREAM_TIMEOUT_MS = 30000;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MEDIA_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -102,6 +106,7 @@ export function createBridgeGateway({ config = {}, fetchImpl = globalThis.fetch,
   const previewResolver = createPreviewResolver(config, !!verifyToken);
   const upstream = (config.upstreamUrl || 'http://127.0.0.1:8791').replace(/\/$/, '');
   const rateBuckets = new Map();
+  const mediaRateBuckets = new Map();
 
   async function resolveOwner(req) {
     const match = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(req.headers.authorization || '');
@@ -112,13 +117,17 @@ export function createBridgeGateway({ config = {}, fetchImpl = globalThis.fetch,
     return null;
   }
 
-  function rateOk(key) {
+  function rateOkIn(buckets, key, limit) {
     const t = now();
-    let b = rateBuckets.get(key);
-    if (!b || t - b.start >= RATE_WINDOW_MS) { b = { start: t, count: 0 }; rateBuckets.set(key, b); }
+    let b = buckets.get(key);
+    if (!b || t - b.start >= RATE_WINDOW_MS) { b = { start: t, count: 0 }; buckets.set(key, b); }
     b.count += 1;
-    return b.count <= (config.maxRequestsPerMinute || DEFAULT_RATE_LIMIT);
+    return b.count <= limit;
   }
+  // Strict budget for render/job/publish API calls.
+  function rateOk(key) { return rateOkIn(rateBuckets, key, config.maxRequestsPerMinute || DEFAULT_RATE_LIMIT); }
+  // Separate, generous budget for owner-scoped media streaming (byte-range GETs).
+  function rateOkMedia(key) { return rateOkIn(mediaRateBuckets, key, config.maxMediaRequestsPerMinute || MEDIA_RATE_LIMIT); }
 
   async function forward(path, payload, requestId) {
     const ctrl = new AbortController();
@@ -162,10 +171,12 @@ export function createBridgeGateway({ config = {}, fetchImpl = globalThis.fetch,
     if (!owner) return sendJson(res, 401, { error: 'A valid sign-in session is required.', requestId });
 
     const ownerKey = `${owner.tenant_id}/${owner.owner_id}`;
-    if (!rateOk(ownerKey)) return sendJson(res, 429, { error: 'Request limit reached. Try again shortly.', requestId }, { 'retry-after': '60' });
+    const isMediaGet = req.method === 'GET' && path.startsWith('/api/bridge/media/');
+    const limitOk = isMediaGet ? rateOkMedia(ownerKey) : rateOk(ownerKey);
+    if (!limitOk) return sendJson(res, 429, { error: 'Request limit reached. Try again shortly.', requestId }, { 'retry-after': '60' });
 
     // ---- ranged media (GET) : proxy to upstream with Range forwarded, owner-scoped ----
-    if (req.method === 'GET' && path.startsWith('/api/bridge/media/')) {
+    if (isMediaGet) {
       const name = decodeURIComponent(path.slice('/api/bridge/media/'.length));
       if (!MEDIA_RE.test(name) || name.includes('..') || name.includes('/')) return sendJson(res, 403, { error: 'Invalid media name.', requestId });
       const headers = { authorization: `Bearer ${config.pluginApiKey}`, 'x-owner-tenant': owner.tenant_id, 'x-owner-id': owner.owner_id, connection: 'close' };
