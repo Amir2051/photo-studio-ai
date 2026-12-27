@@ -30,7 +30,7 @@
   --syntax-brace: #f3c779;
   --syntax-string: #e8a98d;
   --syntax-number: #a6b4ff;
-  --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Inter', 'DejaVu Sans', system-ui, -apple-system, sans-serif;
   --font-editor: 'JetBrains Mono', monospace;
   --font-brand: 'Instrument Serif', serif;
   --topbar-h: 54px;
@@ -224,3 +224,18 @@ button:disabled { cursor: not-allowed; }
   padding: var(--studio-gap) 0;
 }
 .studio-section:first-child { border-top: 0; padding-top: 0; }
+
+/* Offline, deterministic title/overlay font. Matches the server-side ffmpeg drawtext font
+   (DejaVuSans.ttf), so the editor preview and the exported render agree, online and offline. */
+@font-face {
+  font-family: 'DejaVu Sans';
+  font-style: normal; font-weight: 400;
+  src: local('DejaVu Sans'), local('DejaVuSans'), url('/video-studio/fonts/DejaVuSans.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DejaVu Sans';
+  font-style: normal; font-weight: 700;
+  src: local('DejaVu Sans Bold'), local('DejaVuSans-Bold'), url('/video-studio/fonts/DejaVuSans-Bold.ttf') format('truetype');
+  font-display: swap;
+}

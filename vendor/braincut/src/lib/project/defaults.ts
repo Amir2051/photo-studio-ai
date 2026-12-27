@@ -156,7 +156,7 @@ export function createClipFromMedia(
 export function defaultTitle(): TitleData {
   return {
     text: 'Title',
-    fontFamily: 'Inter',
+    fontFamily: 'DejaVu Sans',
     fontSize: 72,
     fontWeight: 600,
     italic: false,

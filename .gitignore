@@ -13,3 +13,6 @@ test-results/
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts
+
+# QA fixture: emit-sample.test.ts writes to the OS temp dir, never the repo.
+emitted_minu_project.json

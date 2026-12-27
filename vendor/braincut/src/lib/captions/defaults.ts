@@ -32,7 +32,7 @@ export function captionPositionBox(
 export function defaultCaptionTitle(overrides: Partial<TitleData> = {}): TitleData {
   return {
     text: 'Caption',
-    fontFamily: 'Inter',
+    fontFamily: 'DejaVu Sans',
     fontSize: 48,
     fontWeight: 600,
     italic: false,

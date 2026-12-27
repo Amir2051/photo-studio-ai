@@ -3,10 +3,12 @@
 // (validate_project.py) — proving the Minu side and the headless backend agree on the contract.
 import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Project, MediaItem } from '../project/types';
 import { exportProject, type AssetResolver } from './adapter';
 
-const OUT = '/home/USER/minu-v5-iso/emitted_minu_project.json';
+const OUT = join(tmpdir(), 'minu_emitted_project.json');
 const OWNER = { tenant_id: 'tenant-demo', owner_id: 'owner-example-demo' };
 const ASSET_MAP: Record<string, string> = { 'm-a': 'clip-a', 'm-b': 'clip-b', 'm-music': 'music-x' };
 const resolveAsset: AssetResolver = (m) => (ASSET_MAP[m.id] ? { assetId: ASSET_MAP[m.id] } : null);

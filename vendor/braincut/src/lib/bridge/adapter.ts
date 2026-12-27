@@ -285,7 +285,7 @@ function sharedClipToClip(c: SharedClip, mediaByAsset: Map<string, Id>): Clip {
       mediaId: null, start: c.start_s, duration, in: 0, speed: 1, reverse: false,
       linkId: null, enabled: true, label: 'none', effects: [],
       title: {
-        text: c.text?.content ?? '', fontFamily: 'Inter', fontSize: c.text?.font_size ?? 48,
+        text: c.text?.content ?? '', fontFamily: 'DejaVu Sans', fontSize: c.text?.font_size ?? 48,
         fontWeight: 600, italic: false, color: c.text?.color ?? '#ffffff', align: c.text?.align ?? 'center',
         lineHeight: 1.2, letterSpacing: 0, stroke: null, shadow: null, background: null,
         box: { x: c.text?.x ?? 0.1, y: c.text?.y ?? 0.1, width: 0.8 },

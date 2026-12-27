@@ -126,7 +126,7 @@ describe('serialize', () => {
     const clip = seq.tracks[0].clips[0];
     expect(clip.effects.map((e) => e.type)).toEqual(['transform', 'opacity']);
     expect(clip.title?.text).toBe('hi');
-    expect(clip.title?.fontFamily).toBe('Inter');
+    expect(clip.title?.fontFamily).toBe('DejaVu Sans');
     expect(clip.speed).toBe(1);
     expect(clip.enabled).toBe(true);
   });

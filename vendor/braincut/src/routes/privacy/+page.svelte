@@ -95,7 +95,7 @@
 
     <p>
       <strong>Fonts.</strong>
-      The interface loads its fonts from Google Fonts (fonts.googleapis.com and fonts.gstatic.com) while the page loads. Google's privacy policy applies to that request.
+      The interface uses self-hosted fonts and does not request fonts from Google Fonts or any third-party font service.
     </p>
 
     <p>

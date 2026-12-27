@@ -498,7 +498,7 @@ export class Compositor {
       const name = new Text({
         text: clip.name,
         style: {
-          fontFamily: ['Inter', 'sans-serif'],
+          fontFamily: ['DejaVu Sans', 'sans-serif'],
           fontSize: size,
           fill: '#d4d4d8',
           align: 'center',
@@ -512,7 +512,7 @@ export class Compositor {
       const note = new Text({
         text: line,
         style: {
-          fontFamily: ['Inter', 'sans-serif'],
+          fontFamily: ['DejaVu Sans', 'sans-serif'],
           fontSize: Math.round(size * 0.7),
           fill: '#a1a1aa',
           align: 'center',
