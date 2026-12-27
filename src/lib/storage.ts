@@ -14,6 +14,17 @@ import {
 } from './types';
 
 const DB_NAME = 'secureforge-lab-db';
+let storageOwner: string | null = null;
+
+// Legacy unscoped data is retained, never implicitly assigned to an account.
+export function setStorageOwner(owner: string | null): void {
+  storageOwner = owner;
+}
+
+export function scopedStorageKey(name: string): string {
+  if (!storageOwner) throw new Error('Sign in before accessing private local storage.');
+  return `${name}:user:${encodeURIComponent(storageOwner)}`;
+}
 const DB_VERSION = 3;
 const STORE_PHOTOS = 'photos';
 const STORE_FILTER_LIBRARY = 'filter_library';
@@ -31,7 +42,7 @@ interface IDBRequests {
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(scopedStorageKey(DB_NAME), DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = (e.target as IDBOpenDBRequest).result;
       if (!db.objectStoreNames.contains(STORE_PHOTOS)) {

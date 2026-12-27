@@ -1,3 +1,4 @@
+import { scopedStorageKey } from '../lib/storage';
 import { Link } from 'react-router-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -562,7 +563,7 @@ export default function Home(): React.JSX.Element {
   const [selectedFilterId, setSelectedFilterId] = useState('');
   const [favoriteFilterIds, setFavoriteFilterIds] = useState<string[]>(() => {
     try {
-      const saved = window.localStorage.getItem('every-frame-favorite-filters');
+      const saved = window.localStorage.getItem(scopedStorageKey('every-frame-favorite-filters'));
       const parsed: unknown = saved ? JSON.parse(saved) : [];
       return Array.isArray(parsed)
         ? parsed.filter((id): id is string => typeof id === 'string')
@@ -847,7 +848,7 @@ export default function Home(): React.JSX.Element {
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        'every-frame-favorite-filters',
+        scopedStorageKey('every-frame-favorite-filters'),
         JSON.stringify(favoriteFilterIds),
       );
     } catch {

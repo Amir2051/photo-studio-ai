@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { scopedDbName } from '../../storage/accountScope';
   import { get } from 'svelte/store';
   import Dialog from '../Dialog.svelte';
   import Field from '../Field.svelte';
   import NumberField from '../NumberField.svelte';
   import SelectField from '../SelectField.svelte';
   import ToggleField from '../ToggleField.svelte';
-  import { editorThemes, preferences, type Preferences } from '#lib/stores/preferences.ts';
+  import { preferences, type Preferences } from '#lib/stores/preferences.ts';
   import { addToast } from '#lib/stores/app.ts';
   import { edit, project } from '#lib/project/store.ts';
   import { transitionDefs } from '#lib/engine/transitions/registry.ts';
@@ -16,7 +17,6 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
-  const themeOptions = editorThemes.map((theme) => ({ value: theme, label: theme }));
   const videoTransitions = transitionDefs.filter((d) => d.kind === 'video').map((d) => ({ value: d.id, label: d.name }));
   const audioTransitions = transitionDefs.filter((d) => d.kind === 'audio').map((d) => ({ value: d.id, label: d.name }));
   const qualityOptions = [
@@ -91,6 +91,7 @@
   // that own them create their own on first write
   async function existingDb(name: string): Promise<IDBDatabase | null> {
     if (typeof indexedDB === 'undefined') return null;
+    name = await scopedDbName(name);
     if (indexedDB.databases) {
       const known = await indexedDB.databases().catch(() => [] as IDBDatabaseInfo[]);
       if (!known.some((d) => d.name === name)) return null;
@@ -311,12 +312,6 @@
 
 <Dialog title="Preferences" description="How the editor behaves. Everything is stored locally." width={520} {onclose}>
   <div class="prefs">
-    <h3 class="section">Appearance</h3>
-    <Field label="Color theme">
-      <SelectField value={$preferences.theme} options={themeOptions} label="Color theme" onchange={(v) => set('theme', v as Preferences['theme'])} />
-    </Field>
-    <p class="help">Choose a studio palette. Your theme is saved on this device.</p>
-
     <h3 class="section">Editing</h3>
     <Field label="Still image duration" hint="How long a photo or a title stays on screen when it lands on the timeline">
       <NumberField value={$preferences.stillImageDuration} min={0.1} max={600} step={0.5} precision={1} unit=" s" label="Still image duration" onchange={(v) => set('stillImageDuration', v)} />

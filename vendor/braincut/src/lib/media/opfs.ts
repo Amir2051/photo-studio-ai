@@ -1,9 +1,10 @@
-import { createStore, del, get, keys, set } from 'idb-keyval';
+import { scopedStore, storageScope } from '../storage/accountScope';
+import { del, get, keys, set } from 'idb-keyval';
 
 // proxies and converted copies live in the origin private file system.
 // safari has opfs but no createWritable on the main thread, so there the
 // bytes go into indexeddb under the same key instead
-const fallback = createStore('braincut-files', 'files');
+const fallback = scopedStore('braincut-files', 'files');
 
 export function proxyKey(mediaId: string): string {
   return `proxy/${mediaId}.mp4`;
@@ -16,7 +17,9 @@ export function convertedKey(mediaId: string): string {
 async function root(): Promise<FileSystemDirectoryHandle | null> {
   if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
   try {
-    return await navigator.storage.getDirectory();
+    const scope = await storageScope();
+    const directory = await navigator.storage.getDirectory();
+    return await directory.getDirectoryHandle(`minu-${scope}`, { create: true });
   } catch {
     return null;
   }
